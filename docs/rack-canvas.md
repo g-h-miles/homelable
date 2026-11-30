@@ -21,6 +21,7 @@ lands on.
 - **Mounted gear** — a device occupies a U range and part of a 12-column width grid, so half- and third-width machines share a U.
 - **Faceplates** — a visual catalog of plates (servers, switches, routers, patch panels, UPS, PDUs, desktop NAS towers, shelves, blanks, cable managers) drawn as vector artwork that scales with the rack.
 - **Ports & patching** — RJ45 and SFP ports per device, cabled port-to-port by dragging from one to the other, across racks if needed.
+- **Front and rear** — flip the canvas to see the racks from behind: every device wears its rear plate, with its own rear ports and its own cables.
 - **Device Inventory** 🔒 — a mount points at a real inventory entry, so a rack shows the same devices your scans found, and gear you rack by hand joins that inventory.
 - **Live status** 🔒 — a mount can follow the status check already configured on the matching diagram node, and light its plate LED accordingly.
 - **Import links** 🔒 — derive patches from the physical links already drawn on your diagrams, as often as you like.
@@ -86,6 +87,7 @@ Then set:
 | Status | A fixed colour, or **Check device** 🔒 — see below. |
 | Colour | Overrides the plate's default tint. |
 | Ports | The list of RJ45 / SFP ports, seeded by the faceplate and editable afterwards. |
+| Rear panel | The other side of the device: its rear plate, rear colour and rear ports — see [Rear view](#rear-view). |
 
 **Double-click a plate** to reopen this modal on an existing mount; a single
 click only selects it. **Unmount** takes the device out of the rack — it stays in
@@ -138,6 +140,7 @@ family and searchable.
 | Storage | 2U NAS, desktop NAS towers in 2, 4 and 5 bays |
 | Power | 2U UPS, 1U PDU |
 | Accessories | Blanking plate, shelf, cable manager |
+| Rear panels | Plain rear, 1U and 2U server rears, switch rear, patch panel rear — see [Rear view](#rear-view) |
 
 Picking a plate **reseeds the ports** it comes with; your own port edits are kept
 until you change plate again. Plates are drawn as vector artwork in relative
@@ -201,6 +204,57 @@ missing.
 
 ---
 
+## Rear view
+
+A rack has two sides. **Front / Rear** in the header flips the whole canvas:
+
+- Every device is drawn **mirrored left to right** — a mini PC on the left of a
+  shared U is on the right once you walk round the rack — at the same U and the
+  same size. The U numbers stay on the same side, so U12 is still U12.
+- Each device wears its **rear plate** and shows its **rear ports**. A device
+  with no rear plate yet shows a plain plate carrying its name.
+- Each face shows **only its own cables**. A rack printed with *· rear* in its
+  title is the rear, so an exported image says which side it is.
+
+Moving and mounting gear works the same in both views — a device dropped on the
+left in the rear view lands on the right of the rack.
+
+### Rear plate and rear ports
+
+Double-click a device and open **Rear panel** at the bottom of the modal (it
+opens by itself when the canvas is showing the rear):
+
+| Field | Notes |
+|---|---|
+| Rear plate | Opens the catalog on its rear plates: a plain rear, 1U and 2U server rears (PSU, vents, network ports), a switch rear (power inlet, management port), a patch panel rear. Picking one **reseeds the rear ports**, like the front. |
+| Panel | Overrides the rear plate's tint. |
+| Rear ports | The same port list and **Position** editor the front has, for the ports on the back. |
+
+A rear plate never resizes a device — the front plate sets its height and width,
+and the rear plate is drawn to that size. Like the front panel, the rear belongs
+to the **Device Inventory** entry 🔒: a device wears the same rear in every rack,
+and it can be edited from the inventory's device modal too. Rack furniture
+(blanks, shelves, cable managers) has no rear editor and always shows a plain rear.
+
+### Patching on the rear
+
+Switch to **Rear**, click **Patch**, and cable rear ports exactly as you cable
+front ones: drag port to port, one cable per port, copper or fibre following the
+port you start from.
+
+A cable stays on **one face**: front port to front port, or rear port to rear
+port. The canvas draws one side at a time, so a front-to-rear cable would end on
+a plate that is not on screen — it is refused.
+
+> **Patch panels.** Before the rear view, a patch panel port took two cables —
+> the wall run and the patch to the switch — because there was only a front to
+> hang them on. That still works, and canvases cabled that way are untouched.
+> For new work, give the panel the **Patch panel rear 24** plate and land the
+> wall runs on its rear ports: each rear port sits behind the front port of the
+> same number.
+
+---
+
 ## Status 🔒
 
 A mount's **Status** is either pinned by hand (online / offline / unknown) or set
@@ -225,18 +279,20 @@ the left sidebar, or the header's save button. Nothing is written behind your
 back unless you turn on **Autosave** in Settings.
 
 The sidebar footer counts racks, mounts, cables and free U instead of the
-diagram's online/offline tally. **PNG export** works here too.
+diagram's online/offline tally. **PNG export** works here too, and exports
+whichever face — front or rear — is on screen.
 
 ---
 
 ## Known limits
 
-- **Front view only** — no rear view, no half-depth pairing.
+- No half-depth pairing: a device takes its slot on both faces, so two short devices cannot share a U back to back.
+- A cable cannot run from a front port to a rear port.
 - No 0U side-mounted PDU.
 - No power draw or outlet budgeting.
 - No undo/redo on a rack canvas (the diagram canvas keeps its own).
 - Rack canvases are not shown by the read-only [Live View](../README.md#live-view-read-only-public-canvas).
-- The MCP server can read and edit a rack canvas, but its save is last-writer-wins:
+- The MCP server can read and edit a rack canvas, front and rear, but its save is last-writer-wins:
   an AI write while you have the canvas open with unsaved changes loses one side.
 
 ---

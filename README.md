@@ -87,7 +87,8 @@ Next to the network diagram, Homelable draws the **physical** side of your lab: 
 2. **+ Device** in the sidebar mounts something — an entry from your Device Inventory, a new device (which joins the inventory), or an accessory (blank, shelf, cable manager)
 3. Pick a **faceplate** from the visual catalog: servers, switches, routers, patch panels, UPS and PDUs, desktop NAS towers, shelves and blanks
 4. Click **Patch**, then drag from one port to another to cable them — across racks if you need to. Click a cable and press Delete to unplug it
-5. **Save Rack** when you're happy; nothing is written behind your back
+5. Flip to **Rear** in the header to see the racks from behind: each device wears its rear plate, with its own rear ports and cables
+6. **Save Rack** when you're happy; nothing is written behind your back
 
 Gear sits in a U range and part of a 12-column width grid, so half- and third-width machines share a U; a drop snaps to the nearest free slot. A mount can follow the status check of its matching diagram node, and **Import links** derives patches from the links already drawn on your diagrams.
 
@@ -448,8 +449,8 @@ Homelable can exposes a [Model Context Protocol](https://modelcontextprotocol.io
 
 | | Action |
 |---|---|
-| **Read** | List all nodes, edges, full canvas, zones, designs, the device inventory and scan history — and the rack canvases: racks, mounted gear, patched cables |
-| **Write** | Add / update / delete nodes, edges and zones, trigger a network scan, approve / hide / restore discovered devices, create and edit inventory entries, build racks and mount, move and patch the gear in them |
+| **Read** | List all nodes, edges, full canvas, zones, designs, the device inventory and scan history — and the rack canvases: racks, mounted gear with its front and rear ports, patched cables |
+| **Write** | Add / update / delete nodes, edges and zones, trigger a network scan, approve / hide / restore discovered devices, create and edit inventory entries, build racks and mount, move and patch the gear in them, front and rear |
 
 ### Setup
 
@@ -527,6 +528,7 @@ Or add it manually to `~/.claude.json`:
 - *"Show me the full canvas topology."*
 - *"How much free U is left in the garage rack?"*
 - *"Mount the NAS in rack 1 and patch its first port to port 12 of the patch panel."*
+- *"Give pve-01 the 2U server rear plate and patch its rear eth1 to the rear of the patch panel."*
 - *"Search the documentation for what we wrote about the backup schedule."*
 - *"Write a runbook page for restoring a Proxmox backup, then link it from the NAS document."*
 - *"Show me what changed in the firewall document, and restore the version before the last edit."*
