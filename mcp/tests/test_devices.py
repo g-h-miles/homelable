@@ -50,6 +50,27 @@ async def test_update_device_carries_the_rack_model(mock_backend):
 
 
 @pytest.mark.anyio
+async def test_update_device_carries_the_rear_of_the_rack_model(mock_backend):
+    """The rear plate, its fill and its ports are the row's too, and advertised."""
+    from app.devices import DEVICE_TOOLS
+
+    rear_ports = [{"id": "r1", "label": "mgmt1", "type": "rj45", "x": 0.77, "y": 0.5}]
+    await dispatch_device("update_device", {
+        "id": "d1", "rack_rear_faceplate_id": "rear-switch", "rack_rear_color": "#222222",
+        "rack_rear_ports": rear_ports,
+    })
+    _, body = mock_backend.patch.call_args[0]
+    assert body == {
+        "rack_rear_faceplate_id": "rear-switch", "rack_rear_color": "#222222",
+        "rack_rear_ports": rear_ports,
+    }
+    schema = next(t for t in DEVICE_TOOLS if t.name == "update_device").inputSchema
+    assert {"rack_rear_faceplate_id", "rack_rear_color", "rack_rear_ports"} <= set(
+        schema["properties"]
+    )
+
+
+@pytest.mark.anyio
 async def test_delete_device(mock_backend):
     await dispatch_device("delete_device", {"id": "d1"})
     mock_backend.delete.assert_called_once_with("/api/v1/scan/pending/d1")

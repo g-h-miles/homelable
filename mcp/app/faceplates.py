@@ -4,9 +4,13 @@ The rack renderer draws a plate from an SVG element list; MCP never draws, so
 only the parts a mount needs are copied here: the plate's footprint (`u_height`,
 `col_span`) and the ports it seeds. Kept in sync manually, enforced by
 mcp/tests/test_faceplates_sync.py.
+
+Two catalogs, as in the frontend: `FACEPLATES` dresses the front of a device,
+`REAR_FACEPLATES` its rear. A plate with no `face` key is a front plate.
 """
 
 from math import ceil
+from pathlib import Path
 from typing import Any
 
 # 12-column horizontal grid, mirroring RACK_COLUMNS in frontend/src/types/rack.ts
@@ -55,6 +59,12 @@ def bank(
 def _nas_ports(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop a bank onto the NAS bottom strip — `bank` centres rows on the plate."""
     return [{**p, "y": NAS_BAND} for p in ports]
+
+
+def _mirrored(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flip a bank left to right — the rear of a pass-through panel is its front
+    seen from behind, so each rear port sits behind the front port of its name."""
+    return [{**p, "x": 1 - p["x"]} for p in ports]
 
 
 # Order matters: it is the catalog order the frontend picker shows, and the sync
@@ -281,13 +291,80 @@ FACEPLATES: list[dict[str, Any]] = [
     },
 ]
 
+# Rear-panel templates — what the rack's rear view draws. A rear plate never
+# sizes a mount (the front plate does), so `u_height` and `col_span` are only
+# the size of its picker preview. Ports are laid out as seen from behind.
+REAR_FACEPLATES: list[dict[str, Any]] = [
+    {
+        "id": "rear-blank",
+        "label": "Plain rear",
+        "kind": "device",
+        "face": "rear",
+        "group": "Rear panels",
+        "u_height": 1,
+        "col_span": RACK_COLUMNS,
+        "ports": [],
+    },
+    {
+        "id": "rear-server-1u",
+        "label": "Server rear 1U — PSU, 2 RJ45",
+        "kind": "device",
+        "face": "rear",
+        "group": "Rear panels",
+        "u_height": 1,
+        "col_span": RACK_COLUMNS,
+        "ports": bank(type="rj45", count=2, x=0.79, w=0.16, prefix="eth"),
+    },
+    {
+        "id": "rear-server-2u",
+        "label": "Server rear 2U — 2 PSU, 4 RJ45 + 2 SFP+",
+        "kind": "device",
+        "face": "rear",
+        "group": "Rear panels",
+        "u_height": 2,
+        "col_span": RACK_COLUMNS,
+        "ports": [
+            *bank(type="rj45", count=4, x=0.78, w=0.13, per_row=2, prefix="eth"),
+            *bank(type="sfp+", count=2, x=0.92, w=0.06, per_row=1, prefix="sfp"),
+        ],
+    },
+    {
+        "id": "rear-switch",
+        "label": "Switch rear — power inlet",
+        "kind": "device",
+        "face": "rear",
+        "group": "Rear panels",
+        "u_height": 1,
+        "col_span": RACK_COLUMNS,
+        "ports": bank(type="rj45", count=1, x=0.73, w=0.08, prefix="mgmt"),
+    },
+    {
+        "id": "rear-patch-24",
+        "label": "Patch panel rear 24",
+        "kind": "device",
+        "face": "rear",
+        "group": "Rear panels",
+        "u_height": 1,
+        "col_span": RACK_COLUMNS,
+        "ports": _mirrored(bank(type="rj45", count=24, x=0.21, w=0.76, per_row=24, prefix="")),
+    },
+]
+
+# The rear a device shows until a rear plate is picked for it.
+DEFAULT_REAR_FACEPLATE_ID = "rear-blank"
+
+
+def face_of(plate: dict[str, Any]) -> str:
+    """The side of a device a plate draws: `rear`, or `front` by default."""
+    return "rear" if plate.get("face") == "rear" else "front"
+
+
 # MilesHome: plates drawn for this house, from custom-faceplates.json next to
 # this file (copied in at image build time from /srv/homelab/homelable/custom).
-def _load_custom() -> list[dict[str, Any]]:
+def _load_custom(path: Path | None = None) -> list[dict[str, Any]]:
     import json
-    from pathlib import Path
 
-    path = Path(__file__).with_name("custom-faceplates.json")
+    path = path or Path(__file__).with_name("custom-faceplates.json")
     if not path.exists():
         return []
     plates = []
@@ -300,13 +377,17 @@ def _load_custom() -> list[dict[str, Any]]:
             "u_height": p["uHeight"],
             "col_span": p["colSpan"],
             "ports": p.get("ports", []),
+            # Which side it dresses; a plate that says nothing is a front plate.
+            "face": "rear" if p.get("face") == "rear" else "front",
         })
     return plates
 
 
-FACEPLATES.extend(_load_custom())
+# Each custom plate joins the catalog of the face it declares.
+for _plate in _load_custom():
+    (REAR_FACEPLATES if face_of(_plate) == "rear" else FACEPLATES).append(_plate)
 
-_BY_ID = {f["id"]: f for f in FACEPLATES}
+_BY_ID = {f["id"]: f for f in [*FACEPLATES, *REAR_FACEPLATES]}
 
 FACEPLATE_IDS = [f["id"] for f in FACEPLATES]
 

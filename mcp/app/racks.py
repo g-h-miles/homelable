@@ -10,10 +10,14 @@ Two consequences worth knowing:
 * The save is last-writer-wins with no versioning. A write made while the user
   has the rack canvas open with unsaved changes loses one side's work. The
   load/save window is a single dispatch, so it is small, not zero.
-* A mount's plate, colour and ports belong to the *inventory row*, not to the
-  mount: `/racks/save` writes them through to `device_inventory` itself
-  (backend/app/api/routes/racks.py:360), so nothing here has to patch the
-  inventory to make a faceplate change stick.
+* A mount's plates, colours and ports — front and rear — belong to the
+  *inventory row*, not to the mount: `/racks/save` writes them through to
+  `device_inventory` itself (backend/app/api/routes/racks.py), so nothing here
+  has to patch the inventory to make a faceplate change stick.
+
+A mount has two faces. `ports` and `faceplate_id` are its front; `rear_ports`
+and `rear_faceplate_id` its rear, drawn by the canvas' rear view. A port id is
+unique across both, and a cable joins two ports of the same face.
 """
 
 import uuid
@@ -26,6 +30,8 @@ from .backend_client import backend, safe_id
 from .faceplates import (
     FACEPLATES,
     RACK_COLUMNS,
+    REAR_FACEPLATES,
+    face_of,
     get_faceplate,
     suggest_faceplate,
 )
@@ -51,6 +57,9 @@ CABLE_COLORS = {"ethernet": "#39d353", "fiber": "#f0a500"}
 
 WIDTH_STANDARDS = ["19", "10"]
 NUMBERINGS = ["bottom-up", "top-down"]
+FACES = ["front", "rear"]
+# Where each face keeps its ports on a mount row.
+_PORTS_KEY = {"front": "ports", "rear": "rear_ports"}
 
 _DESIGN_ID = {
     "design_id": {"type": "string", "description": "Rack design id. Use list_designs to find one (design_type 'rack')."},
@@ -126,26 +135,30 @@ def _slim_mount(device: dict[str, Any]) -> dict[str, Any]:
         "status": device.get("status"),
         "device_id": device.get("device_id"),
         "node_id": device.get("node_id"),
-        "ports": [
-            {"id": p.get("id"), "label": p.get("label"), "type": p.get("type")}
-            for p in device.get("ports") or []
-            if isinstance(p, dict)
-        ],
+        "ports": _slim_ports(device, "front"),
+        # The rear side. `rear_faceplate_id` is None until one is picked; the
+        # canvas then draws a plain rear.
+        "rear_faceplate_id": device.get("rear_faceplate_id"),
+        "rear_ports": _slim_ports(device, "rear"),
     }
+
+
+def _slim_ports(device: dict[str, Any], face: str) -> list[dict[str, Any]]:
+    return [
+        {"id": p.get("id"), "label": p.get("label"), "type": p.get("type")}
+        for p in _face_ports(device, face)
+    ]
 
 
 def _slim_cable(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> dict[str, Any]:
     def endpoint(mount_id: str, port_id: str) -> dict[str, Any]:
         mount = by_mount.get(mount_id) or {}
-        port = next(
-            (p for p in mount.get("ports") or [] if isinstance(p, dict) and p.get("id") == port_id),
-            {},
-        )
+        found = _find_port(mount, port_id)
         return {
             "mount_id": mount_id,
             "device": mount.get("label"),
             "port_id": port_id,
-            "port": port.get("label"),
+            "port": found[0].get("label") if found else None,
         }
 
     return {
@@ -153,6 +166,7 @@ def _slim_cable(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> d
         "type": cable["type"],
         "color": cable.get("color"),
         "label": cable.get("label"),
+        "face": _cable_face(cable, by_mount),
         "from": endpoint(cable["from_device_id"], cable["from_port_id"]),
         "to": endpoint(cable["to_device_id"], cable["to_port_id"]),
     }
@@ -172,6 +186,8 @@ def _slim_inventory_item(item: dict[str, Any]) -> dict[str, Any]:
     }
     if item.get("rack_faceplate_id"):
         out["faceplate_id"] = item["rack_faceplate_id"]
+    if item.get("rack_rear_faceplate_id"):
+        out["rear_faceplate_id"] = item["rack_rear_faceplate_id"]
     if item.get("node_id"):
         out["node_id"] = item["node_id"]
     return out
@@ -184,19 +200,56 @@ def _seed_ports(plate: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**port, "id": str(uuid.uuid4())} for port in plate["ports"]]
 
 
-def _resolve_port(mount: dict[str, Any], ref: str) -> dict[str, Any]:
-    """A port named by id, or case-insensitively by label (`eth1`, `P12`)."""
-    ports = [p for p in mount.get("ports") or [] if isinstance(p, dict)]
-    for port in ports:
-        if port.get("id") == ref:
-            return port
+def _face_ports(mount: dict[str, Any], face: str) -> list[dict[str, Any]]:
+    """The ports a mount carries on one face. `rear_ports` is absent on a row
+    from a backend that predates the rear view."""
+    return [p for p in mount.get(_PORTS_KEY[face]) or [] if isinstance(p, dict)]
+
+
+def _find_port(mount: dict[str, Any], port_id: str) -> tuple[dict[str, Any], str] | None:
+    """A port by id, with the face it is on. Ids are unique across both faces."""
+    for face in FACES:
+        for port in _face_ports(mount, face):
+            if port.get("id") == port_id:
+                return port, face
+    return None
+
+
+def _cable_face(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> str:
+    """The face a cable runs on, read off the ports it ends on. One whose ports
+    are gone reads as a front cable, which is where it was drawn before the
+    rear existed."""
+    for end in ("from", "to"):
+        found = _find_port(by_mount.get(cable[f"{end}_device_id"]) or {}, cable[f"{end}_port_id"])
+        if found:
+            return found[1]
+    return "front"
+
+
+def _resolve_port(mount: dict[str, Any], ref: str, face: str = "front") -> tuple[dict[str, Any], str]:
+    """A port named by id, or case-insensitively by label (`eth1`, `P12`).
+
+    An id is looked up on both faces — it is unique, so it says which face it
+    is on. A label is looked up on `face` only: the front and the rear of a
+    server both have an `eth1`. Returns the port and the face it is on.
+    """
+    by_id = _find_port(mount, ref)
+    if by_id:
+        return by_id
+    ports = _face_ports(mount, face)
     matches = [p for p in ports if str(p.get("label", "")).lower() == ref.lower()]
     if len(matches) == 1:
-        return matches[0]
+        return matches[0], face
     labels = ", ".join(str(p.get("label")) for p in ports) or "none"
     if len(matches) > 1:
         raise ValueError(f"Port '{ref}' is ambiguous on {mount['label']}. Use the port id.")
-    raise ValueError(f"Unknown port '{ref}' on {mount['label']}. Ports: {labels}")
+    other = "front" if face == "rear" else "rear"
+    hint = ""
+    if any(str(p.get("label", "")).lower() == ref.lower() for p in _face_ports(mount, other)):
+        hint = f". '{ref}' is a {other} port: pass face='{other}' to patch that side"
+    # The front wording is the one this tool always used.
+    what, listed = ("rear port", "Rear ports") if face == "rear" else ("port", "Ports")
+    raise ValueError(f"Unknown {what} '{ref}' on {mount['label']}. {listed}: {labels}{hint}")
 
 
 def _cable_on_port(state: dict[str, Any], mount_id: str, port_id: str) -> dict[str, Any] | None:
@@ -222,7 +275,7 @@ RACK_TOOLS = [
         "required": ["design_id"],
         "properties": {**_DESIGN_ID},
     }),
-    Tool(name="get_rack", description="Full contents of a rack design: every rack, the gear mounted in it with its ports, and the cables patched between them.", inputSchema={
+    Tool(name="get_rack", description="Full contents of a rack design: every rack, the gear mounted in it with its front ports (`ports`), its rear plate and rear ports (`rear_faceplate_id`, `rear_ports`), and the cables patched between them, each tagged with the face it runs on.", inputSchema={
         "type": "object",
         "required": ["design_id"],
         "properties": {
@@ -235,9 +288,11 @@ RACK_TOOLS = [
         "required": ["design_id"],
         "properties": {**_DESIGN_ID},
     }),
-    Tool(name="list_faceplates", description="The faceplate catalog: plate id, what it represents, its height in U and its width in columns. Pick an id from here rather than guessing one.", inputSchema={
+    Tool(name="list_faceplates", description="The faceplate catalog: plate id, what it represents, the face it dresses (front or rear), its height in U and its width in columns. Pick an id from here rather than guessing one.", inputSchema={
         "type": "object",
-        "properties": {},
+        "properties": {
+            "face": {"type": "string", "enum": FACES, "description": "Narrow to the plates of one face. Omit for both."},
+        },
     }),
     Tool(name="create_rack", description="Add an empty rack to a rack design.", inputSchema={
         "type": "object",
@@ -312,16 +367,17 @@ RACK_TOOLS = [
             "col_start": {"type": "integer", "description": f"Left column, 0..{RACK_COLUMNS - 1}."},
         },
     }),
-    Tool(name="set_device_faceplate", description="Give a mount a different faceplate. Reseeds its ports (dropping the cables patched to the old ones) and relocates the mount when the new plate no longer fits where it sits.", inputSchema={
+    Tool(name="set_device_faceplate", description="Give a mount a different faceplate, on its front (the default) or its rear. Reseeds that face's ports, dropping the cables patched to the old ones; the other face and its cables are untouched. A front plate also relocates the mount when it no longer fits where it sits; a rear plate never resizes it.", inputSchema={
         "type": "object",
         "required": ["design_id", "mount_id", "faceplate_id"],
         "properties": {
             **_DESIGN_ID,
             "mount_id": {"type": "string"},
-            "faceplate_id": {"type": "string"},
+            "faceplate_id": {"type": "string", "description": "A plate of the face being set. Call list_faceplates for ids."},
+            "face": {"type": "string", "enum": FACES, "default": "front", "description": "Which side of the device to dress. Default front."},
         },
     }),
-    Tool(name="patch_cable", description="Patch a cable between two ports. Ports are named by label (eth1, P12) or by id. One cable per port; the cable type follows the port it starts from.", inputSchema={
+    Tool(name="patch_cable", description="Patch a cable between two ports on the same face of the rack. Ports are named by label (eth1, P12) or by id. One cable per port; the cable type follows the port it starts from. A cable from a front port to a rear port is refused.", inputSchema={
         "type": "object",
         "required": ["design_id", "from_mount_id", "from_port", "to_mount_id", "to_port"],
         "properties": {
@@ -330,12 +386,13 @@ RACK_TOOLS = [
             "from_port": {"type": "string", "description": "Port label or id on the source mount."},
             "to_mount_id": {"type": "string"},
             "to_port": {"type": "string", "description": "Port label or id on the target mount."},
+            "face": {"type": "string", "enum": FACES, "default": "front", "description": "The face port labels are looked up on. Default front; pass 'rear' to patch rear ports by label. A port id needs no face."},
             "color": {"type": "string", "description": "Sheath colour, e.g. '#39d353'. Defaults to the type's."},
             "label": {"type": "string", "description": "Cable label, e.g. a patch reference."},
             "label_visible": {"type": "boolean", "description": "Print the label on the run. Default false."},
         },
     }),
-    Tool(name="unpatch_cable", description="Remove a patched cable.", inputSchema={
+    Tool(name="unpatch_cable", description="Remove a patched cable, front or rear.", inputSchema={
         "type": "object",
         "required": ["design_id", "cable_id"],
         "properties": {**_DESIGN_ID, "cable_id": {"type": "string"}},
@@ -350,17 +407,20 @@ async def dispatch_rack(name: str, args: dict) -> Any:
 
     # --- Reads --------------------------------------------------------------
     if name == "list_faceplates":
+        wanted_face = _face_arg(args, default=None)
         return [
             {
                 "id": plate["id"],
                 "label": plate["label"],
                 "group": plate["group"],
                 "kind": plate["kind"],
+                "face": face_of(plate),
                 "u_height": plate["u_height"],
                 "col_span": plate["col_span"],
                 "port_count": len(plate["ports"]),
             }
-            for plate in FACEPLATES
+            for plate in [*FACEPLATES, *REAR_FACEPLATES]
+            if wanted_face is None or face_of(plate) == wanted_face
         ]
 
     if name == "list_racks":
@@ -459,7 +519,7 @@ async def dispatch_rack(name: str, args: dict) -> Any:
     if name == "mount_accessory":
         state = await _load_state(design_id)
         rack = _rack_or_raise(state, args["rack_id"])
-        plate = _plate_or_raise(args["faceplate_id"])
+        plate = _plate_or_raise(args["faceplate_id"], "front")
         slot = _slot_or_raise(rack, state["devices"], args, plate)
         mount = {
             "id": str(uuid.uuid4()),
@@ -472,6 +532,10 @@ async def dispatch_rack(name: str, args: dict) -> Any:
             "status": "unknown",
             "port_visibility": "auto",
             "ports": _seed_ports(plate),
+            # Rack furniture has no rear worth describing: a plain one is drawn.
+            "rear_faceplate_id": None,
+            "rear_color": None,
+            "rear_ports": [],
             **slot,
         }
         state["devices"].append(mount)
@@ -520,7 +584,23 @@ async def dispatch_rack(name: str, args: dict) -> Any:
         state = await _load_state(design_id)
         mount = _mount_or_raise(state, args["mount_id"])
         rack = _rack_or_raise(state, mount["rack_id"])
-        plate = _plate_or_raise(args["faceplate_id"])
+        face = _face_arg(args)
+        plate = _plate_or_raise(args["faceplate_id"], face)
+
+        if face == "rear":
+            # The front plate owns the mount's size and slot: a rear plate only
+            # swaps what the rear view draws and the ports it carries.
+            mount["rear_faceplate_id"] = plate["id"]
+            mount["rear_ports"] = _seed_ports(plate)
+            removed = _drop_stale_cables(state, mount)
+            await _save_state(design_id, state)
+            return {
+                "mount_id": mount["id"],
+                "face": "rear",
+                "rear_faceplate_id": plate["id"],
+                "rear_ports": len(mount["rear_ports"]),
+                "cables_removed": removed,
+            }
 
         desired = {
             "u_start": mount["u_start"],
@@ -538,18 +618,14 @@ async def dispatch_rack(name: str, args: dict) -> Any:
         mount["ports"] = _seed_ports(plate)
         mount.update(placed)
 
-        # Cables point at port ids that no longer exist on this mount.
-        cables_before = len(state["cables"])
-        state["cables"] = [
-            c
-            for c in state["cables"]
-            if c["from_device_id"] != mount["id"] and c["to_device_id"] != mount["id"]
-        ]
+        # Cables point at front port ids that no longer exist on this mount. The
+        # rear is another plate: its ports and the cables on them stay.
+        removed = _drop_stale_cables(state, mount)
         await _save_state(design_id, state)
         return {
             "mount_id": mount["id"],
             "faceplate_id": plate["id"],
-            "cables_removed": cables_before - len(state["cables"]),
+            "cables_removed": removed,
             **placed,
         }
 
@@ -557,10 +633,20 @@ async def dispatch_rack(name: str, args: dict) -> Any:
         state = await _load_state(design_id)
         source = _mount_or_raise(state, args["from_mount_id"])
         target = _mount_or_raise(state, args["to_mount_id"])
-        from_port = _resolve_port(source, args["from_port"])
-        to_port = _resolve_port(target, args["to_port"])
+        face = _face_arg(args)
+        from_port, from_face = _resolve_port(source, args["from_port"], face)
+        to_port, to_face = _resolve_port(target, args["to_port"], face)
         if source["id"] == target["id"] and from_port["id"] == to_port["id"]:
             raise ValueError("A cable cannot patch a port to itself.")
+        # The canvas draws one face at a time: a front-to-rear cable would end
+        # on a plate that is not on screen, and the backend refuses to store it.
+        if from_face != to_face:
+            raise ValueError(
+                "A cable cannot run from a front port to a rear port: "
+                f"{source['label']} {from_port['label']} is on the {from_face}, "
+                f"{target['label']} {to_port['label']} is on the {to_face}. "
+                "Patch front to front or rear to rear."
+            )
 
         for mount, port in ((source, from_port), (target, to_port)):
             existing = _cable_on_port(state, mount["id"], port["id"])
@@ -588,6 +674,7 @@ async def dispatch_rack(name: str, args: dict) -> Any:
         return {
             "cable_id": cable["id"],
             "type": cable_type,
+            "face": from_face,
             "from": f"{source['label']} {from_port['label']}",
             "to": f"{target['label']} {to_port['label']}",
         }
@@ -595,11 +682,13 @@ async def dispatch_rack(name: str, args: dict) -> Any:
     if name == "unpatch_cable":
         state = await _load_state(design_id)
         cable_id = args["cable_id"]
-        if not any(c["id"] == cable_id for c in state["cables"]):
+        cable = next((c for c in state["cables"] if c["id"] == cable_id), None)
+        if cable is None:
             raise ValueError(f"Unknown cable {cable_id}. Call get_rack to list the cables.")
+        face = _cable_face(cable, {d["id"]: d for d in state["devices"]})
         state["cables"] = [c for c in state["cables"] if c["id"] != cable_id]
         await _save_state(design_id, state)
-        return {"unpatched": cable_id}
+        return {"unpatched": cable_id, "face": face}
 
     raise ValueError(f"Unknown rack tool: {name}")
 
@@ -610,11 +699,43 @@ def _clamp_u(value: Any) -> int:
     return max(MIN_RACK_U, min(MAX_RACK_U, int(value)))
 
 
-def _plate_or_raise(faceplate_id: str) -> dict[str, Any]:
+def _face_arg(args: dict[str, Any], default: str | None = "front") -> str | None:
+    """The `face` argument, validated. Tools that predate the rear view never
+    send one, and keep meaning the front."""
+    face = args.get("face", default)
+    if face is not None and face not in FACES:
+        raise ValueError(f"Unknown face '{face}'. Use 'front' or 'rear'.")
+    return face
+
+
+def _plate_or_raise(faceplate_id: str, face: str | None = None) -> dict[str, Any]:
+    """The plate, checked against the face it is meant for when one is given."""
     plate = get_faceplate(faceplate_id)
     if plate is None:
         raise ValueError(f"Unknown faceplate '{faceplate_id}'. Call list_faceplates for the catalog.")
+    if face is not None and face_of(plate) != face:
+        raise ValueError(
+            f"'{faceplate_id}' is a {face_of(plate)} plate and cannot dress the {face} of a "
+            f"device. Call list_faceplates with face='{face}' for the plates that can."
+        )
     return plate
+
+
+def _drop_stale_cables(state: dict[str, Any], mount: dict[str, Any]) -> int:
+    """Remove the cables on `mount` whose port is gone, and count them.
+
+    Run after one face's ports were reseeded: a cable on that face now names an
+    id the mount no longer has, and one on the other face still finds its port.
+    """
+    known = {p.get("id") for face in FACES for p in _face_ports(mount, face)}
+    before = len(state["cables"])
+    state["cables"] = [
+        c
+        for c in state["cables"]
+        if not (c["from_device_id"] == mount["id"] and c["from_port_id"] not in known)
+        and not (c["to_device_id"] == mount["id"] and c["to_port_id"] not in known)
+    ]
+    return before - len(state["cables"])
 
 
 def _slot_or_raise(
@@ -694,7 +815,7 @@ async def _mount_device(design_id: str, args: dict[str, Any]) -> dict[str, Any]:
     plate_id = args.get("faceplate_id") or item.get("rack_faceplate_id") or suggest_faceplate(
         item.get("suggested_type")
     )
-    plate = _plate_or_raise(plate_id)
+    plate = _plate_or_raise(plate_id, "front")
     # The stored size and ports only apply to the plate they were measured on.
     modelled = item.get("rack_faceplate_id") == plate["id"]
 
@@ -727,6 +848,11 @@ async def _mount_device(design_id: str, args: dict[str, Any]) -> dict[str, Any]:
         "status": item.get("status", "unknown"),
         "port_visibility": "auto",
         "ports": ports,
+        # The rear is its own plate: a device racked before keeps it, whichever
+        # front plate is picked here. Port ids are the device's, reused as-is.
+        "rear_faceplate_id": item.get("rack_rear_faceplate_id"),
+        "rear_color": item.get("rack_rear_color"),
+        "rear_ports": [dict(p) for p in item.get("rack_rear_ports") or []],
         **slot,
     }
     state["devices"].append(mount)

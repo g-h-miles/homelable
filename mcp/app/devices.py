@@ -39,14 +39,18 @@ _DEVICE_FIELDS = {
     "check_target": {"type": "string"},
 }
 
-# The front panel the device wears in every rack. Editable from the inventory as
-# well as from a rack canvas; sending `rack_faceplate_id` is what models a device.
+# The panels the device wears in every rack, front and rear. Editable from the
+# inventory as well as from a rack canvas; sending `rack_faceplate_id` is what
+# models a device.
 _RACK_MODEL_FIELDS = {
     "rack_faceplate_id": {"type": "string", "description": "Faceplate the device wears in a rack. Call list_faceplates for ids."},
     "rack_u_height": {"type": "integer"},
     "rack_col_span": {"type": "integer"},
     "rack_color": {"type": "string"},
     "rack_ports": {"type": "array", "items": {"type": "object"}, "description": "Ports on the faceplate: [{id, label, type, x, y}]."},
+    "rack_rear_faceplate_id": {"type": "string", "description": "Plate drawn on the rear of the device. Call list_faceplates with face='rear' for ids."},
+    "rack_rear_color": {"type": "string", "description": "Rear panel fill, a hex colour like '#1a2b3c'."},
+    "rack_rear_ports": {"type": "array", "items": {"type": "object"}, "description": "Ports on the rear plate: [{id, label, type, x, y}], as seen from behind. A port id must not also be on the front."},
 }
 
 DEVICE_TOOLS = [
@@ -59,7 +63,7 @@ DEVICE_TOOLS = [
             **_DEVICE_FIELDS,
         },
     }),
-    Tool(name="update_device", description="Edit an inventory entry: the device facts and its rack faceplate. Only the fields sent are applied. Lifecycle (pending/approved/hidden) is owned by the approve/hide/restore tools.", inputSchema={
+    Tool(name="update_device", description="Edit an inventory entry: the device facts and its rack faceplates, front and rear. Only the fields sent are applied. Lifecycle (pending/approved/hidden) is owned by the approve/hide/restore tools.", inputSchema={
         "type": "object",
         "required": ["id"],
         "properties": {

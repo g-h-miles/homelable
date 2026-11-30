@@ -617,6 +617,270 @@ async def test_list_faceplates_covers_the_catalog(fake):
     assert next(p for p in plates if p["id"] == "shelf-1u")["kind"] == "accessory"
 
 
+# --- Rear view --------------------------------------------------------------
+REAR_PORTS = [
+    {"id": "r1", "label": "eth1", "type": "rj45", "x": 0.83, "y": 0.5},
+    {"id": "r2", "label": "eth2", "type": "rj45", "x": 0.91, "y": 0.5},
+]
+
+
+def rear_mount(mount_id="m1", **patch):
+    """A mount with a rear plate; its rear ports carry ids of their own."""
+    return api_mount(
+        mount_id,
+        rear_faceplate_id="rear-server-1u",
+        rear_color=None,
+        rear_ports=[{**p, "id": f"{mount_id}-{p['id']}"} for p in REAR_PORTS],
+        **patch,
+    )
+
+
+@pytest.mark.anyio
+async def test_list_faceplates_tags_and_filters_by_face(fake):
+    plates = await dispatch_rack("list_faceplates", {})
+    faces = {p["id"]: p["face"] for p in plates}
+    assert faces["server-1u"] == "front" and faces["rear-server-1u"] == "rear"
+
+    rear = await dispatch_rack("list_faceplates", {"face": "rear"})
+    assert rear and all(p["face"] == "rear" for p in rear)
+    assert "rear-blank" in [p["id"] for p in rear]
+    front = await dispatch_rack("list_faceplates", {"face": "front"})
+    assert front and all(p["face"] == "front" for p in front)
+    assert len(front) + len(rear) == len(plates)
+
+
+@pytest.mark.anyio
+async def test_list_faceplates_rejects_an_unknown_face(fake):
+    with pytest.raises(ValueError, match="Unknown face 'side'"):
+        await dispatch_rack("list_faceplates", {"face": "side"})
+
+
+@pytest.mark.anyio
+async def test_get_rack_reports_the_rear_plate_ports_and_cable_faces(fake):
+    _use(
+        fake,
+        devices=[rear_mount("m1"), rear_mount("m2", u_start=2), api_mount("m3", u_start=3)],
+        cables=[
+            api_cable("c-front"),
+            api_cable("c-rear", from_port_id="m1-r1", to_port_id="m2-r1"),
+        ],
+    )
+    result = await dispatch_rack("get_rack", {"design_id": DESIGN})
+
+    mounts = {d["id"]: d for d in result["racks"][0]["devices"]}
+    assert mounts["m1"]["rear_faceplate_id"] == "rear-server-1u"
+    assert [p["label"] for p in mounts["m1"]["rear_ports"]] == ["eth1", "eth2"]
+    assert [p["id"] for p in mounts["m1"]["ports"]] == ["p1", "p2"]
+    # A mount saved before the rear view carries no rear keys at all.
+    assert mounts["m3"]["rear_faceplate_id"] is None and mounts["m3"]["rear_ports"] == []
+
+    cables = {c["id"]: c for c in result["cables"]}
+    assert cables["c-front"]["face"] == "front"
+    assert cables["c-rear"]["face"] == "rear"
+    assert cables["c-rear"]["from"]["port"] == "eth1"
+
+
+@pytest.mark.anyio
+async def test_set_device_faceplate_on_the_rear_keeps_the_front(fake):
+    _use(
+        fake,
+        devices=[rear_mount("m1"), rear_mount("m2", u_start=5)],
+        cables=[
+            api_cable("c-front"),
+            api_cable("c-rear", from_port_id="m1-r1", to_port_id="m2-r1"),
+        ],
+    )
+    result = await dispatch_rack("set_device_faceplate", {
+        "design_id": DESIGN, "mount_id": "m1", "faceplate_id": "rear-server-2u", "face": "rear",
+    })
+
+    mount = next(d for d in fake.payload["devices"] if d["id"] == "m1")
+    plate = get_faceplate("rear-server-2u")
+    assert mount["rear_faceplate_id"] == "rear-server-2u"
+    assert [p["label"] for p in mount["rear_ports"]] == [p["label"] for p in plate["ports"]]
+    # The front plate owns the size and the slot: a 2U rear plate moves nothing.
+    assert (mount["faceplate_id"], mount["u_height"], mount["u_start"]) == ("server-1u", 1, 1)
+    assert [p["id"] for p in mount["ports"]] == ["p1", "p2"]
+    # Only the rear cable lost its endpoint.
+    assert result == {
+        "mount_id": "m1", "face": "rear", "rear_faceplate_id": "rear-server-2u",
+        "rear_ports": 6, "cables_removed": 1,
+    }
+    assert [c["id"] for c in fake.payload["cables"]] == ["c-front"]
+
+
+@pytest.mark.anyio
+async def test_set_device_faceplate_on_the_front_keeps_the_rear_cables(fake):
+    _use(
+        fake,
+        devices=[rear_mount("m1"), rear_mount("m2", u_start=5)],
+        cables=[
+            api_cable("c-front"),
+            api_cable("c-rear", from_port_id="m1-r1", to_port_id="m2-r1"),
+        ],
+    )
+    result = await dispatch_rack("set_device_faceplate", {
+        "design_id": DESIGN, "mount_id": "m1", "faceplate_id": "switch-8",
+    })
+    mount = next(d for d in fake.payload["devices"] if d["id"] == "m1")
+    assert [p["id"] for p in mount["rear_ports"]] == ["m1-r1", "m1-r2"]
+    assert result["cables_removed"] == 1
+    assert [c["id"] for c in fake.payload["cables"]] == ["c-rear"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("face", "plate", "wrong"),
+    [("front", "rear-switch", "rear"), ("rear", "switch-24", "front")],
+)
+async def test_set_device_faceplate_refuses_a_plate_of_the_other_face(fake, face, plate, wrong):
+    _use(fake, devices=[api_mount("m1")])
+    with pytest.raises(ValueError, match=f"is a {wrong} plate"):
+        await dispatch_rack("set_device_faceplate", {
+            "design_id": DESIGN, "mount_id": "m1", "faceplate_id": plate, "face": face,
+        })
+    assert fake.saved == []
+
+
+@pytest.mark.anyio
+async def test_patch_cable_on_the_rear_resolves_rear_labels(fake):
+    _use(fake, devices=[rear_mount("m1"), rear_mount("m2", u_start=2)])
+    result = await dispatch_rack("patch_cable", {
+        "design_id": DESIGN, "face": "rear",
+        "from_mount_id": "m1", "from_port": "eth1",
+        "to_mount_id": "m2", "to_port": "ETH2",
+    })
+    cable = fake.payload["cables"][0]
+    # Both mounts have an eth1 on the front too: `face` is what picked the rear.
+    assert (cable["from_port_id"], cable["to_port_id"]) == ("m1-r1", "m2-r2")
+    assert result["face"] == "rear"
+
+
+@pytest.mark.anyio
+async def test_patch_cable_defaults_to_the_front(fake):
+    _use(fake, devices=[rear_mount("m1"), rear_mount("m2", u_start=2)])
+    result = await dispatch_rack("patch_cable", {
+        "design_id": DESIGN,
+        "from_mount_id": "m1", "from_port": "eth1",
+        "to_mount_id": "m2", "to_port": "eth1",
+    })
+    cable = fake.payload["cables"][0]
+    assert (cable["from_port_id"], cable["to_port_id"]) == ("p1", "p1")
+    assert result["face"] == "front"
+
+
+@pytest.mark.anyio
+async def test_patch_cable_by_id_needs_no_face(fake):
+    _use(fake, devices=[rear_mount("m1"), rear_mount("m2", u_start=2)])
+    result = await dispatch_rack("patch_cable", {
+        "design_id": DESIGN,
+        "from_mount_id": "m1", "from_port": "m1-r1",
+        "to_mount_id": "m2", "to_port": "m2-r1",
+    })
+    assert result["face"] == "rear"
+
+
+@pytest.mark.anyio
+async def test_patch_cable_refuses_a_front_port_to_a_rear_port(fake):
+    _use(fake, devices=[rear_mount("m1"), rear_mount("m2", u_start=2)])
+    with pytest.raises(ValueError, match="cannot run from a front port to a rear port"):
+        await dispatch_rack("patch_cable", {
+            "design_id": DESIGN,
+            "from_mount_id": "m1", "from_port": "eth1",
+            "to_mount_id": "m2", "to_port": "m2-r1",
+        })
+    assert fake.saved == []
+
+
+@pytest.mark.anyio
+async def test_patch_cable_refuses_an_occupied_rear_port(fake):
+    _use(
+        fake,
+        devices=[rear_mount("m1"), rear_mount("m2", u_start=2)],
+        cables=[api_cable("c-rear", from_port_id="m1-r1", to_port_id="m2-r1")],
+    )
+    with pytest.raises(ValueError, match="already patched"):
+        await dispatch_rack("patch_cable", {
+            "design_id": DESIGN, "face": "rear",
+            "from_mount_id": "m1", "from_port": "eth1",
+            "to_mount_id": "m2", "to_port": "eth2",
+        })
+
+
+@pytest.mark.anyio
+async def test_patch_cable_points_at_the_other_face_for_a_label_found_there(fake):
+    mount = rear_mount("m1")
+    mount["rear_ports"].append({"id": "m1-r9", "label": "ipmi", "type": "rj45", "x": 0.5, "y": 0.5})
+    _use(fake, devices=[mount, rear_mount("m2", u_start=2)])
+    with pytest.raises(ValueError, match="'ipmi' is a rear port: pass face='rear'"):
+        await dispatch_rack("patch_cable", {
+            "design_id": DESIGN,
+            "from_mount_id": "m1", "from_port": "ipmi",
+            "to_mount_id": "m2", "to_port": "eth1",
+        })
+
+
+@pytest.mark.anyio
+async def test_unpatch_cable_removes_a_rear_cable(fake):
+    _use(
+        fake,
+        devices=[rear_mount("m1"), rear_mount("m2", u_start=2)],
+        cables=[api_cable("c-rear", from_port_id="m1-r1", to_port_id="m2-r1")],
+    )
+    result = await dispatch_rack("unpatch_cable", {"design_id": DESIGN, "cable_id": "c-rear"})
+    assert result == {"unpatched": "c-rear", "face": "rear"}
+    assert fake.payload["cables"] == []
+
+
+@pytest.mark.anyio
+async def test_mount_device_reuses_the_rear_the_inventory_row_owns(fake):
+    rear_ports = [{"id": "inv-r1", "label": "eth1", "type": "rj45", "x": 0.83, "y": 0.5}]
+    _use(fake, items=[api_item(
+        "i1",
+        rack_faceplate_id="server-2u-bays", rack_u_height=2, rack_col_span=12,
+        rack_rear_faceplate_id="rear-server-2u", rack_rear_color="#222222",
+        rack_rear_ports=rear_ports,
+    )])
+    # Another front plate is picked: the rear is its own plate and stays.
+    await dispatch_rack("mount_device", {
+        "design_id": DESIGN, "rack_id": "r1", "inventory_device_id": "i1",
+        "faceplate_id": "server-1u",
+    })
+    mount = fake.payload["devices"][0]
+    assert mount["faceplate_id"] == "server-1u"
+    assert mount["rear_faceplate_id"] == "rear-server-2u"
+    assert mount["rear_color"] == "#222222"
+    assert mount["rear_ports"] == rear_ports
+
+
+@pytest.mark.anyio
+async def test_mount_device_refuses_a_rear_plate_as_the_front(fake):
+    with pytest.raises(ValueError, match="is a rear plate"):
+        await dispatch_rack("mount_device", {
+            "design_id": DESIGN, "rack_id": "r1", "inventory_device_id": "i1",
+            "faceplate_id": "rear-switch",
+        })
+
+
+@pytest.mark.anyio
+async def test_a_write_echoes_the_rear_of_every_mount(fake):
+    """The save is full-state: a rear left out of it would be wiped."""
+    _use(fake, devices=[rear_mount("m1")])
+    await dispatch_rack("move_device", {"design_id": DESIGN, "mount_id": "m1", "u_start": 4})
+    saved = fake.payload["devices"][0]
+    assert saved["rear_faceplate_id"] == "rear-server-1u"
+    assert [p["id"] for p in saved["rear_ports"]] == ["m1-r1", "m1-r2"]
+
+
+@pytest.mark.anyio
+async def test_list_rack_inventory_names_the_rear_plate(fake):
+    _use(fake, items=[api_item(
+        "i1", rack_faceplate_id="switch-24", rack_rear_faceplate_id="rear-switch",
+    )])
+    items = await dispatch_rack("list_rack_inventory", {"design_id": DESIGN})
+    assert items[0]["rear_faceplate_id"] == "rear-switch"
+
+
 @pytest.mark.anyio
 async def test_rack_tools_are_reachable_from_the_main_dispatch(fake):
     """tools._dispatch routes rack names here rather than falling through."""
