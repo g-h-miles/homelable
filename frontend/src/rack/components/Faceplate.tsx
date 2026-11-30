@@ -32,6 +32,71 @@ function portShapeSize(type: PortType, scale: number = 1): PortShapeSize {
   return type === 'rj45' ? { w, h: w * 0.92 } : { w: w * 1.15, h: w * 0.62 }
 }
 
+/** AV connectors in a 10 × 10 square, scaled like the network sockets. */
+function Jack({ type, scale, fill, stroke, active }: {
+  type: PortType
+  scale: number
+  fill: string
+  stroke: string
+  active: boolean
+}) {
+  const pin = (x: number, y: number, r = 0.55) =>
+    <circle key={`${x}:${y}`} cx={x} cy={y} r={r} fill={stroke} stroke="none" />
+  const round = (r: number) => <circle r={r} />
+  let shape
+  switch (type) {
+    case 'hdmi':
+      shape = <><path d="M-5 -2.6H5v2.2L3.3 2.6h-6.6L-5-.4Z" /><path d="M-2.9 0h5.8" /></>
+      break
+    case 'rca':
+      shape = <>{round(3.2)}{pin(0, 0, 1)}</>
+      break
+    case 'xlr':
+      shape = <>{round(4.5)}{[pin(-1.5, -0.8), pin(1.5, -0.8), pin(0, 1.8)]}</>
+      break
+    case 'trs':
+      shape = <>{round(3.8)}{round(2)}</>
+      break
+    case 'speaker':
+      shape = <>{[-2.5, 2.5].map((x) => <circle key={x} cx={x} r={1.8} />)}</>
+      break
+    case 'phoenix':
+      shape = <><rect x={-5} y={-2.7} width={10} height={5.4} rx={0.5} /><path d="M-1.7 -2.6v5.2m3.4-5.2v5.2" /></>
+      break
+    case 'db25':
+      shape = <><path d="M-6 -3H6L4.6 3h-9.2Z" />{[-3, -1, 1, 3].map((x) => pin(x, -0.8))}{[-2, 0, 2].map((x) => pin(x, 1))}</>
+      break
+    case 'toslink':
+      shape = <><path d="M-3.6 -3h7.2v4.5L2 3h-4l-1.6-1.5Z" /><rect x={-1.5} y={-1.2} width={3} height={2.4} /></>
+      break
+    case 'bnc':
+      shape = <>{round(3.8)}<path d="M-5 0h1.2M3.8 0H5" />{pin(0, 0, 0.75)}</>
+      break
+    case 'usb':
+      shape = <><rect x={-4.5} y={-2.5} width={9} height={5} rx={0.5} /><path d="M-3 .8h6" /></>
+      break
+    case 'trigger':
+      shape = <>{round(2.6)}{pin(0, 0, 0.55)}<path d="M-4 0h1.4" /></>
+      break
+    case 'ac-outlet':
+      shape = <><rect x={-4.5} y={-4.5} width={9} height={9} rx={2} /><path d="M-1.7-2.6v3m3.4-2.6v2.2" />{pin(0, 2.2)}</>
+      break
+    case 'iec-c14':
+    case 'iec-c13':
+      shape = <>
+        <path d="M-5 3h10v-4L3-3h-6l-2 2Z" transform={type === 'iec-c13' ? 'rotate(180)' : undefined} />
+        {type === 'iec-c14' ? <path d="M-2 .5v1M2 .5v1M0-2v1" /> : [pin(-2, -0.5), pin(2, -0.5), pin(0, 1.5)]}
+      </>
+      break
+  }
+  return (
+    <g transform={`scale(${PORT_W * scale / 9})`} fill={fill} stroke={stroke}
+      strokeWidth={active ? 1.6 : 1} strokeLinejoin="round" strokeLinecap="round">
+      {shape}
+    </g>
+  )
+}
+
 /** RJ45 silhouette: body with the latch slot cut into the top, centred on (0,0). */
 function rj45Path(w: number, h: number): string {
   const left = -w / 2
@@ -356,7 +421,7 @@ export const Faceplate = memo(function Faceplate({
                   strokeWidth={isDraft ? 1.4 : 0.9}
                   strokeLinejoin="round"
                 />
-              ) : (
+              ) : port.type === 'sfp' || port.type === 'sfp+' ? (
                 <>
                   <rect
                     x={-w / 2}
@@ -377,6 +442,8 @@ export const Faceplate = memo(function Faceplate({
                     opacity={0.65}
                   />
                 </>
+              ) : (
+                <Jack type={port.type} scale={portScale ?? 1} fill={palette.portRecess} stroke={stroke} active={isDraft} />
               )}
               <title>{`${port.label} · ${port.type}`}</title>
             </g>

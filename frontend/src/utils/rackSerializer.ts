@@ -6,7 +6,7 @@
  */
 import { DEFAULT_RACK_STYLE, PORT_CABLE_TYPE, CABLE_COLORS } from '@/rack/rackDefaults'
 import { suggestFaceplate } from '@/rack/faceplates'
-import { PORT_TYPES, RACK_COLUMNS } from '@/types'
+import { CABLE_TYPES, PORT_TYPES, RACK_COLUMNS } from '@/types'
 import type {
   Cable,
   CableProperty,
@@ -73,8 +73,9 @@ export interface ApiRackCable {
   design_id: string
   from_device_id: string
   from_port_id: string
-  to_device_id: string
-  to_port_id: string
+  to_device_id: string | null
+  to_port_id: string | null
+  to_external?: string | null
   type: string
   color: string
   label: string | null
@@ -187,7 +188,7 @@ function asStyle(raw: Record<string, unknown>): RackStyle {
 }
 
 /** Ports round-trip as opaque JSON; drop anything that is not a usable port. */
-function asPorts(raw: unknown[]): Port[] {
+export function asPorts(raw: unknown[]): Port[] {
   const ports: Port[] = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
@@ -196,12 +197,14 @@ function asPorts(raw: unknown[]): Port[] {
     const type = typeof p.type === 'string' && (PORT_TYPES as readonly string[]).includes(p.type)
       ? (p.type as PortType)
       : 'rj45'
+    const limit = p.max_cables ?? p.maxCables
     ports.push({
       id: p.id,
       label: typeof p.label === 'string' ? p.label : p.id,
       type,
       x: typeof p.x === 'number' ? p.x : 0.5,
       y: typeof p.y === 'number' ? p.y : 0.5,
+      ...(typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 && { maxCables: limit }),
     })
   }
   return ports
@@ -268,7 +271,7 @@ export function toRackDevice(api: ApiRackDevice): RackDevice {
 }
 
 export function toCable(api: ApiRackCable): Cable {
-  const type: CableType = api.type === 'fiber' ? 'fiber' : 'ethernet'
+  const type = CABLE_TYPES.find((candidate) => candidate === api.type) ?? 'ethernet'
   return {
     id: api.id,
     type,
@@ -278,7 +281,8 @@ export function toCable(api: ApiRackCable): Cable {
     labelOffset: asLabelOffset(api.label_offset_x, api.label_offset_y),
     properties: asCableProperties(api.properties),
     from: { deviceId: api.from_device_id, portId: api.from_port_id },
-    to: { deviceId: api.to_device_id, portId: api.to_port_id },
+    to: api.to_device_id && api.to_port_id ? { deviceId: api.to_device_id, portId: api.to_port_id } : null,
+    ...(api.to_external && { toExternal: api.to_external }),
   }
 }
 
@@ -383,6 +387,12 @@ export function fromRack(rack: Rack): Omit<ApiRack, 'design_id'> {
   }
 }
 
+export function fromPorts(ports: Port[]) {
+  return ports.map(({ maxCables, ...port }) =>
+    maxCables === undefined ? port : { ...port, max_cables: maxCables },
+  )
+}
+
 export function fromRackDevice(device: RackDevice): Omit<ApiRackDevice, 'design_id'> {
   const colStart = Math.min(Math.max(device.colStart, 0), RACK_COLUMNS - 1)
   return {
@@ -404,10 +414,10 @@ export function fromRackDevice(device: RackDevice): Omit<ApiRackDevice, 'design_
     bay_color: device.bayColor ?? null,
     status: device.status,
     port_visibility: device.portVisibility ?? 'auto',
-    ports: device.ports,
+    ports: fromPorts(device.ports),
     rear_faceplate_id: device.rearFaceplateId ?? null,
     rear_color: device.rearColor ?? null,
-    rear_ports: device.rearPorts ?? [],
+    rear_ports: fromPorts(device.rearPorts ?? []),
   }
 }
 
@@ -416,8 +426,9 @@ export function fromCable(cable: Cable): Omit<ApiRackCable, 'design_id'> {
     id: cable.id,
     from_device_id: cable.from.deviceId,
     from_port_id: cable.from.portId,
-    to_device_id: cable.to.deviceId,
-    to_port_id: cable.to.portId,
+    to_device_id: cable.to?.deviceId ?? null,
+    to_port_id: cable.to?.portId ?? null,
+    ...(cable.toExternal && { to_external: cable.toExternal }),
     type: cable.type,
     color: cable.color || CABLE_COLORS[cable.type],
     label: cable.label ?? null,
@@ -445,7 +456,7 @@ export function buildSavePayload(
     // The backend rejects a cable whose endpoints are not in the payload, so
     // drop dangling ones here rather than failing the whole save.
     cables: cables
-      .filter((c) => deviceIds.has(c.from.deviceId) && deviceIds.has(c.to.deviceId))
+      .filter((c) => deviceIds.has(c.from.deviceId) && (c.to ? deviceIds.has(c.to.deviceId) : !!c.toExternal))
       .map(fromCable),
     viewport,
   }

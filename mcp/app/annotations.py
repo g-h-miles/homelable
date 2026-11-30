@@ -20,7 +20,7 @@ READ_ONLY = frozenset({
     "list_edges", "get_canvas", "list_nodes", "list_node_summaries", "get_node",
     "list_pending_devices", "list_inventory", "list_hidden_devices",
     "list_zones", "list_designs",
-    "list_racks", "get_rack", "list_rack_inventory", "list_faceplates",
+    "list_racks", "get_rack", "list_cables", "list_rack_inventory", "list_faceplates",
 })
 
 WRITE = frozenset({
@@ -31,7 +31,7 @@ WRITE = frozenset({
     "approve_device", "hide_device", "restore_device",
     "create_zone", "add_to_zone", "remove_from_zone", "create_design",
     "create_rack", "update_rack", "mount_device", "mount_accessory", "move_device",
-    "patch_cable",
+    "patch_cable", "update_cable",
 })
 
 DESTRUCTIVE = frozenset({

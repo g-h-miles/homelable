@@ -40,10 +40,7 @@ interface DropPreview {
 
 /** A patch the store turned down used to vanish without a word. */
 function reportPatch(result: PatchResult) {
-  if (result === 'refused') toast.error('That port is already patched — unplug a cable first')
-  if (result === 'cross-face') {
-    toast.error('A cable cannot run from a front port to a rear port')
-  }
+  if (result === 'refused') toast.error('That port is already patched to its limit. Unplug a cable first.')
 }
 
 export function RackFlowNode({ id }: NodeProps) {
@@ -177,7 +174,7 @@ export function RackFlowNode({ id }: NodeProps) {
   const patchedPorts = new Map<string, string>()
   for (const cable of faceCables) {
     if (!patchedPorts.has(cable.from.portId)) patchedPorts.set(cable.from.portId, cable.color)
-    if (!patchedPorts.has(cable.to.portId)) patchedPorts.set(cable.to.portId, cable.color)
+    if (cable.to && !patchedPorts.has(cable.to.portId)) patchedPorts.set(cable.to.portId, cable.color)
   }
   const cablesOn = cableVisibility === 'always' || cableMode
   // Ports of non-patch gear stay hidden until the plate is focused, or until

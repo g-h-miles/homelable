@@ -11,6 +11,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useRackStore } from '@/rack/store'
+import { CableSchedule } from '@/rack/components/CableSchedule'
+import { ExternalCableDialog } from '@/rack/components/ExternalCableDialog'
 import { useRackPalette } from '@/rack/rackTheme'
 import { loadNetworkLinks } from '@/rack/networkLinks'
 import { useDesignStore } from '@/stores/designStore'
@@ -107,11 +109,12 @@ export function RackToolbarActions() {
         variant="ghost"
         className={`${ghost} ${cableMode ? 'text-primary' : ''}`}
         onClick={toggleCableMode}
-        title="Drag from one port to another to patch, or click both in turn. Click a cable to select it, then Delete to unplug."
+        title="Drag from one port to another to patch, or click both in turn. Switch faces between clicks for a cross-face cable. Click a cable to select it, then Delete to unplug."
       >
         <Cable size={14} /> {cableMode ? 'Exit patching' : 'Patch'}
       </Button>
 
+      {cableMode && cableDraft && <ExternalCableDialog />}
       {cableMode && cableDraft && (
         <Button
           size="sm"
@@ -167,6 +170,8 @@ export function RackToolbarActions() {
       >
         <Tag size={14} /> Labels
       </Button>
+
+      <CableSchedule />
 
       {!STANDALONE && (
         <Button

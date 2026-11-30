@@ -22,7 +22,7 @@ import {
 } from '@/utils/rackSerializer'
 import { deviceTypeForFaceplate, getFaceplate, suggestFaceplate } from './faceplates'
 import { canPlace, clamp, findSlot, type Placement } from './layout'
-import { findPort, portFace } from './faces'
+import { findPort } from './faces'
 import {
   RACK_COLUMNS,
   type Cable,
@@ -43,7 +43,8 @@ import {
   MAX_LABEL_OFFSET,
   MAX_RACK_U,
   MIN_RACK_U,
-  PATCH_PANEL_PORT_CABLES,
+  defaultCableType,
+  portCableLimit,
   PORT_CABLE_TYPE,
 } from './rackDefaults'
 
@@ -59,56 +60,31 @@ interface CableDraft {
   portId: string
 }
 
-/**
- * Outcome of releasing a patch: it landed, it was refused (the port is full),
- * it would have joined a front port to a rear one, or the release was not a
- * patch at all — a cancel, or the first click of a click-then-click.
- */
-export type PatchResult = 'patched' | 'refused' | 'cross-face' | 'none'
+/** Outcome of releasing a patch. */
+export type PatchResult = 'patched' | 'refused' | 'none'
 
-/** Why two ports cannot be cabled together, or null when they can. */
-export type PatchRefusal = 'same-port' | 'unknown-port' | 'cross-face' | 'port-full'
+/** Why a port cannot take this cable, or null when it can. */
+export type PatchRefusal = 'same-port' | 'unknown-port' | 'port-full'
 
-/**
- * The rule every new cable has to pass.
- *
- * A physical port takes one cable — except a patch panel's, which is a
- * pass-through: the run from the wall lands on the rear of the port and the
- * patch to the switch on its front. Before the rear view both hung off the same
- * front port, so the limit there is two; that rule stays, for the canvases
- * already cabled that way.
- *
- * A cable also stays on one face. The canvas draws one face at a time, so a
- * front-to-rear cable would end on a plate that is not on screen.
- */
 export function patchRefusal(
   devices: RackDevice[],
   cables: Cable[],
   from: CableDraft,
-  to: CableDraft,
+  to: CableDraft | null,
 ): PatchRefusal | null {
-  if (from.deviceId === to.deviceId && from.portId === to.portId) return 'same-port'
+  if (from.deviceId === to?.deviceId && from.portId === to.portId) return 'same-port'
 
-  const faceOf = (ref: CableDraft) =>
-    portFace(devices.find((d) => d.id === ref.deviceId), ref.portId)
-  const fromFace = faceOf(from)
-  const toFace = faceOf(to)
-  if (!fromFace || !toFace) return 'unknown-port'
-  if (fromFace !== toFace) return 'cross-face'
-
-  const cablesOn = (ref: CableDraft) =>
-    cables.filter(
-      (c) =>
-        (c.from.deviceId === ref.deviceId && c.from.portId === ref.portId) ||
-        (c.to.deviceId === ref.deviceId && c.to.portId === ref.portId),
+  for (const ref of to ? [from, to] : [from]) {
+    const device = devices.find((d) => d.id === ref.deviceId)
+    const port = findPort(device, ref.portId)
+    if (!device || !port) return 'unknown-port'
+    const count = cables.filter((c) =>
+      (c.from.deviceId === ref.deviceId && c.from.portId === ref.portId) ||
+      (c.to?.deviceId === ref.deviceId && c.to.portId === ref.portId),
     ).length
-  const portLimit = (ref: CableDraft) => {
-    const device = devices.find((d) => d.id === ref.deviceId)!
-    return deviceTypeForFaceplate(device.faceplateId) === 'patch_panel'
-      ? PATCH_PANEL_PORT_CABLES
-      : 1
+    const limit = portCableLimit(port, deviceTypeForFaceplate(device.faceplateId) === 'patch_panel')
+    if (count >= limit) return 'port-full'
   }
-  if (cablesOn(from) >= portLimit(from) || cablesOn(to) >= portLimit(to)) return 'port-full'
   return null
 }
 
@@ -281,10 +257,10 @@ interface RackState {
   // Cables
   addCable: (
     from: CableDraft,
-    to: CableDraft,
+    destination: CableDraft | string,
     options?: { type?: CableType; color?: string; label?: string },
   ) => string | null
-  updateCable: (id: string, patch: Partial<Omit<Cable, 'id'>>) => void
+  updateCable: (id: string, patch: Partial<Omit<Cable, 'id' | 'from' | 'to' | 'toExternal'>>) => void
   /**
    * Park a cable's annotation plate at `offset` from its run's midpoint, each
    * axis clamped to `MAX_LABEL_OFFSET`. `null` — or 0/0 — puts it back on the run.
@@ -306,7 +282,7 @@ interface RackState {
   /** Unplug whatever is selected. No-op when nothing is. */
   removeSelectedCable: () => void
   hoverDevice: (id: string | null) => void
-  /** Look at the other side of the racks. Drops a half-drawn patch and the cable selection. */
+  /** Look at the other side of the racks. Keeps a clicked port armed for a cross-face patch. */
   setFace: (face: RackFace) => void
   setCableVisibility: (v: CableVisibility) => void
   setCableLabelsVisible: (visible: boolean) => void
@@ -435,8 +411,6 @@ export const useRackStore = create<RackState>((set, get) => {
 
   /** Close a patch drawn by hand, and say what became of it. */
   const patch = (from: CableDraft, to: CableDraft): PatchResult => {
-    const { devices, cables } = get()
-    if (patchRefusal(devices, cables, from, to) === 'cross-face') return 'cross-face'
     return get().addCable(from, to) ? 'patched' : 'refused'
   }
 
@@ -635,7 +609,7 @@ export const useRackStore = create<RackState>((set, get) => {
           racks: s.racks.filter((r) => r.id !== id),
           devices,
           cables: s.cables.filter(
-            (c) => !doomed.has(c.from.deviceId) && !doomed.has(c.to.deviceId),
+            (c) => !doomed.has(c.from.deviceId) && (!c.to || !doomed.has(c.to.deviceId)),
           ),
           inventory: withRackedFlags(s.inventory, devices),
           selectedRackId: s.selectedRackId === id ? null : s.selectedRackId,
@@ -831,7 +805,7 @@ export const useRackStore = create<RackState>((set, get) => {
         const devices = s.devices.filter((d) => d.id !== id)
         return {
           devices,
-          cables: s.cables.filter((c) => c.from.deviceId !== id && c.to.deviceId !== id),
+          cables: s.cables.filter((c) => c.from.deviceId !== id && c.to?.deviceId !== id),
           inventory: withRackedFlags(s.inventory, devices),
           selectedDeviceId: s.selectedDeviceId === id ? null : s.selectedDeviceId,
           deviceEditor: s.deviceEditor?.deviceId === id ? null : s.deviceEditor,
@@ -869,7 +843,7 @@ export const useRackStore = create<RackState>((set, get) => {
         cables: s.cables.filter(
           (c) =>
             !(c.from.deviceId === deviceId && !rearIds.has(c.from.portId)) &&
-            !(c.to.deviceId === deviceId && !rearIds.has(c.to.portId)),
+            !(c.to?.deviceId === deviceId && !rearIds.has(c.to.portId)),
         ),
       }))
       return true
@@ -908,7 +882,7 @@ export const useRackStore = create<RackState>((set, get) => {
         cables: s.cables.filter(
           (c) =>
             !(c.from.deviceId === deviceId && c.from.portId === portId) &&
-            !(c.to.deviceId === deviceId && c.to.portId === portId),
+            !(c.to?.deviceId === deviceId && c.to.portId === portId),
         ),
       })),
 
@@ -933,19 +907,22 @@ export const useRackStore = create<RackState>((set, get) => {
           cables: s.cables.filter(
             (c) =>
               !(c.from.deviceId === deviceId && !kept.has(c.from.portId)) &&
-              !(c.to.deviceId === deviceId && !kept.has(c.to.portId)),
+              !(c.to?.deviceId === deviceId && !kept.has(c.to.portId)),
           ),
         }
       }),
 
     // --- Cables -------------------------------------------------------------
-    addCable: (from, to, options) => {
+    addCable: (from, destination, options) => {
       const { devices, cables } = get()
+      const to = typeof destination === 'string' ? null : destination
+      const toExternal = typeof destination === 'string' ? destination.trim() : undefined
+      if (toExternal === '') return null
       if (patchRefusal(devices, cables, from, to)) return null
 
-      // Fibre vs copper follows the port the patch starts from.
       const fromPort = findPort(devices.find((d) => d.id === from.deviceId), from.portId)!
-      const type = options?.type ?? PORT_CABLE_TYPE[fromPort.type]
+      const toPort = to ? findPort(devices.find((d) => d.id === to.deviceId), to.portId) : undefined
+      const type = options?.type ?? defaultCableType(fromPort.type, toPort?.type)
       const cable: Cable = {
         id: generateUUID(),
         type,
@@ -953,6 +930,7 @@ export const useRackStore = create<RackState>((set, get) => {
         label: options?.label,
         from,
         to,
+        ...(toExternal && { toExternal }),
       }
       edit((s) => ({ cables: [...s.cables, cable] }))
       return cable.id
@@ -986,7 +964,7 @@ export const useRackStore = create<RackState>((set, get) => {
       // skipped instead, whichever ports carry it, which also makes a re-run
       // after racking more gear do the useful half of the work.
       const pairKey = (x: string, y: string) => [x, y].sort().join('|')
-      const patched = new Set(get().cables.map((c) => pairKey(c.from.deviceId, c.to.deviceId)))
+      const patched = new Set(get().cables.flatMap((c) => c.to ? [pairKey(c.from.deviceId, c.to.deviceId)] : []))
 
       let created = 0
       for (const hint of hints) {
@@ -996,7 +974,7 @@ export const useRackStore = create<RackState>((set, get) => {
         const usedPorts = new Set(
           get().cables.flatMap((c) => [
             `${c.from.deviceId}:${c.from.portId}`,
-            `${c.to.deviceId}:${c.to.portId}`,
+            ...(c.to ? [`${c.to.deviceId}:${c.to.portId}`] : []),
           ]),
         )
         // Prefer a port the cable could actually be plugged into: a fibre link
@@ -1039,11 +1017,15 @@ export const useRackStore = create<RackState>((set, get) => {
       get().removeCable(id)
     },
     hoverDevice: (id) => set({ hoveredDeviceId: id }),
-    // The other face has other ports and other cables: a half-drawn patch and a
-    // selected cable belong to the face being left.
     setFace: (face) => {
       if (face === get().face) return
-      set({ face, cableDraft: null, cableDrag: null, selectedCableId: null, hoveredDeviceId: null })
+      set((s) => ({
+        face,
+        cableDraft: s.cableMode && !s.cableDrag?.moved ? s.cableDraft : null,
+        cableDrag: null,
+        selectedCableId: null,
+        hoveredDeviceId: null,
+      }))
     },
     // Only a pick made by hand is remembered; patch mode forcing every cable on
     // (`toggleCableMode`) goes through `set` directly and is never written.

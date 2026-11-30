@@ -50,19 +50,20 @@ export interface Rack {
 
 /**
  * Which side of a rack is being looked at. A device has a front panel and a
- * rear panel, each with its own plate and its own ports; a cable stays on one
- * face.
+ * rear panel, each with its own plate and its own ports.
  */
 export type RackFace = 'front' | 'rear'
 
 /**
- * Every port type, in the order the port editor offers them. Only data ports
- * for now — power cabling is out of v1.
+ * Every port type, in the order the port editor offers them.
  *
  * Adding a type starts here: `PortType` follows, and the compiler then points
  * at what else must know it (`PORT_CABLE_TYPE`, the socket artwork).
  */
-export const PORT_TYPES = ['rj45', 'sfp', 'sfp+'] as const
+export const PORT_TYPES = [
+  'rj45', 'sfp', 'sfp+', 'hdmi', 'rca', 'xlr', 'trs', 'speaker', 'phoenix',
+  'db25', 'toslink', 'bnc', 'usb', 'trigger', 'ac-outlet', 'iec-c14', 'iec-c13',
+] as const
 
 export type PortType = (typeof PORT_TYPES)[number]
 
@@ -70,6 +71,8 @@ export interface Port {
   id: string
   label: string
   type: PortType
+  /** Overrides the cable capacity implied by the connector and plate. */
+  maxCables?: number
   /**
    * Position on the faceplate, expressed in faceplate-local unit coordinates
    * (0..1 on both axes) so a port keeps its spot at any zoom level.
@@ -119,8 +122,7 @@ export type FaceplateElement =
   | { kind: 'bays'; x: number; y: number; w: number; h: number; cols: number; rows: number; fill?: string }
   | { kind: 'strip'; x: number; y: number; w: number; h: number; fill: string }
   /**
-   * Power outlets. Artwork only — outlets are drawn but never cabled, since
-   * power is out of v1.
+   * Power outlet artwork. Add ports at the socket positions to cable them.
    */
   | { kind: 'outlets'; x: number; y: number; w: number; h: number; count: number }
   /**
@@ -266,7 +268,12 @@ export type PortVisibility = 'auto' | 'always' | 'hover'
 // Cabling
 // ---------------------------------------------------------------------------
 
-export type CableType = 'ethernet' | 'fiber'
+export const CABLE_TYPES = [
+  'ethernet', 'fiber', 'hdmi', 'analog', 'speaker', 'digital-coax', 'optical',
+  'db25-breakout', 'trigger', 'usb', 'power',
+] as const
+
+export type CableType = (typeof CABLE_TYPES)[number]
 
 /**
  * Extra facts carried by a cable — length, VLAN, patch reference, whatever the
@@ -291,7 +298,9 @@ export interface Cable {
   /** Free-form key/value facts; the `visible` ones are drawn on the canvas. */
   properties?: CableProperty[]
   from: { deviceId: string; portId: string }
-  to: { deviceId: string; portId: string }
+  to: { deviceId: string; portId: string } | null
+  /** Destination text when there is no target port. */
+  toExternal?: string
 }
 
 /** How the cabling overlay behaves. */

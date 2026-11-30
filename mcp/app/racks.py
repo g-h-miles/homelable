@@ -17,7 +17,7 @@ Two consequences worth knowing:
 
 A mount has two faces. `ports` and `faceplate_id` are its front; `rear_ports`
 and `rear_faceplate_id` its rear, drawn by the canvas' rear view. A port id is
-unique across both, and a cable joins two ports of the same face.
+unique across both. A cable joins two ports or leads off-rack.
 """
 
 import uuid
@@ -36,6 +36,7 @@ from .faceplates import (
     suggest_faceplate,
 )
 from .rack_layout import can_place, find_slot, free_units
+from .rack_wiring import CABLE_COLORS, CABLE_FIELDS, PORT_ITEMS, default_cable_type, port_cable_limit
 
 # Capacity the UI allows. The backend accepts 1..100; the rack canvas stops at
 # 48, and a rack this side of that bound is one the user can still edit by hand.
@@ -49,11 +50,6 @@ DEFAULT_RACK_STYLE = {
     "showNumbers": True,
     "enclosed": False,
 }
-
-# Cable type implied by the port a patch starts from, and the sheath colour that
-# goes with it (frontend/src/rack/rackDefaults.ts).
-PORT_CABLE_TYPE = {"rj45": "ethernet", "sfp": "fiber", "sfp+": "fiber"}
-CABLE_COLORS = {"ethernet": "#39d353", "fiber": "#f0a500"}
 
 WIDTH_STANDARDS = ["19", "10"]
 NUMBERINGS = ["bottom-up", "top-down"]
@@ -145,7 +141,10 @@ def _slim_mount(device: dict[str, Any]) -> dict[str, Any]:
 
 def _slim_ports(device: dict[str, Any], face: str) -> list[dict[str, Any]]:
     return [
-        {"id": p.get("id"), "label": p.get("label"), "type": p.get("type")}
+        {
+            "id": p.get("id"), "label": p.get("label"), "type": p.get("type"),
+            "max_cables": port_cable_limit(device, p),
+        }
         for p in _face_ports(device, face)
     ]
 
@@ -159,6 +158,7 @@ def _slim_cable(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> d
             "device": mount.get("label"),
             "port_id": port_id,
             "port": found[0].get("label") if found else None,
+            "face": found[1] if found else None,
         }
 
     return {
@@ -168,7 +168,12 @@ def _slim_cable(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> d
         "label": cable.get("label"),
         "face": _cable_face(cable, by_mount),
         "from": endpoint(cable["from_device_id"], cable["from_port_id"]),
-        "to": endpoint(cable["to_device_id"], cable["to_port_id"]),
+        "to": (
+            {"external": cable["to_external"]} if cable.get("to_external")
+            else endpoint(cable["to_device_id"], cable["to_port_id"])
+        ),
+        "label_visible": cable.get("label_visible", False),
+        "properties": cable.get("properties") or [],
     }
 
 
@@ -194,10 +199,16 @@ def _slim_inventory_item(item: dict[str, Any]) -> dict[str, Any]:
 
 
 # --- Ports ------------------------------------------------------------------
-def _seed_ports(plate: dict[str, Any]) -> list[dict[str, Any]]:
+def _seed_ports(ports: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Template ports with fresh ids — the ids are the device's, and a cable is
     the only thing that ever refers to one."""
-    return [{**port, "id": str(uuid.uuid4())} for port in plate["ports"]]
+    seeded = []
+    for port in ports:
+        record = {**port, "id": str(uuid.uuid4())}
+        if "maxCables" in record:
+            record.setdefault("max_cables", record.pop("maxCables"))
+        seeded.append(record)
+    return seeded
 
 
 def _face_ports(mount: dict[str, Any], face: str) -> list[dict[str, Any]]:
@@ -220,7 +231,7 @@ def _cable_face(cable: dict[str, Any], by_mount: dict[str, dict[str, Any]]) -> s
     are gone reads as a front cable, which is where it was drawn before the
     rear existed."""
     for end in ("from", "to"):
-        found = _find_port(by_mount.get(cable[f"{end}_device_id"]) or {}, cable[f"{end}_port_id"])
+        found = _find_port(by_mount.get(cable.get(f"{end}_device_id")) or {}, cable.get(f"{end}_port_id"))
         if found:
             return found[1]
     return "front"
@@ -252,13 +263,30 @@ def _resolve_port(mount: dict[str, Any], ref: str, face: str = "front") -> tuple
     raise ValueError(f"Unknown {what} '{ref}' on {mount['label']}. {listed}: {labels}{hint}")
 
 
-def _cable_on_port(state: dict[str, Any], mount_id: str, port_id: str) -> dict[str, Any] | None:
-    for cable in state["cables"]:
-        if (cable["from_device_id"] == mount_id and cable["from_port_id"] == port_id) or (
-            cable["to_device_id"] == mount_id and cable["to_port_id"] == port_id
-        ):
-            return cable
-    return None
+def _cables_on_port(state: dict[str, Any], mount_id: str, port_id: str) -> list[dict[str, Any]]:
+    return [
+        cable for cable in state["cables"]
+        if (cable["from_device_id"], cable["from_port_id"]) == (mount_id, port_id)
+        or (cable.get("to_device_id"), cable.get("to_port_id")) == (mount_id, port_id)
+    ]
+
+
+def _cable_or_raise(state: dict[str, Any], cable_id: str) -> dict[str, Any]:
+    cable = next((c for c in state["cables"] if c["id"] == cable_id), None)
+    if cable is None:
+        raise ValueError(f"Unknown cable {cable_id}. Call list_cables to list the cables.")
+    return cable
+
+
+def _cable_changes(args: dict[str, Any], cable: dict[str, Any]) -> dict[str, Any]:
+    changes = {field: args[field] for field in CABLE_FIELDS if field in args}
+    old_type = cable["type"]
+    new_type = changes.get("type", old_type)
+    if new_type not in CABLE_COLORS:
+        raise ValueError(f"Unknown cable type: {new_type}")
+    if "color" not in changes and new_type != old_type and cable.get("color") == CABLE_COLORS.get(old_type):
+        changes["color"] = CABLE_COLORS[new_type]
+    return changes
 
 
 # --- Tools ------------------------------------------------------------------
@@ -374,23 +402,38 @@ RACK_TOOLS = [
             **_DESIGN_ID,
             "mount_id": {"type": "string"},
             "faceplate_id": {"type": "string", "description": "A plate of the face being set. Call list_faceplates for ids."},
+            "ports": {"type": "array", "items": PORT_ITEMS, "description": "Optional replacement for the plate's port list. Port ids are generated."},
             "face": {"type": "string", "enum": FACES, "default": "front", "description": "Which side of the device to dress. Default front."},
         },
     }),
-    Tool(name="patch_cable", description="Patch a cable between two ports on the same face of the rack. Ports are named by label (eth1, P12) or by id. One cable per port; the cable type follows the port it starts from. A cable from a front port to a rear port is refused.", inputSchema={
+    Tool(name="patch_cable", description="Patch between two ports or to an off-rack destination. Use port labels or ids. For a cross-face patch by label, pass to_face. The cable kind defaults from the connectors.", inputSchema={
         "type": "object",
-        "required": ["design_id", "from_mount_id", "from_port", "to_mount_id", "to_port"],
+        "required": ["design_id", "from_mount_id", "from_port"],
+        "oneOf": [
+            {"required": ["to_mount_id", "to_port"], "not": {"required": ["to_external"]}},
+            {"required": ["to_external"], "not": {"anyOf": [{"required": ["to_mount_id"]}, {"required": ["to_port"]}]}},
+        ],
         "properties": {
             **_DESIGN_ID,
             "from_mount_id": {"type": "string"},
             "from_port": {"type": "string", "description": "Port label or id on the source mount."},
             "to_mount_id": {"type": "string"},
             "to_port": {"type": "string", "description": "Port label or id on the target mount."},
-            "face": {"type": "string", "enum": FACES, "default": "front", "description": "The face port labels are looked up on. Default front; pass 'rear' to patch rear ports by label. A port id needs no face."},
-            "color": {"type": "string", "description": "Sheath colour, e.g. '#39d353'. Defaults to the type's."},
-            "label": {"type": "string", "description": "Cable label, e.g. a patch reference."},
-            "label_visible": {"type": "boolean", "description": "Print the label on the run. Default false."},
+            "to_external": {"type": "string", "minLength": 1, "description": "Off-rack destination, instead of a target mount and port."},
+            "face": {"type": "string", "enum": FACES, "default": "front", "description": "Face to look up port labels on. A port id needs no face."},
+            "to_face": {"type": "string", "enum": FACES, "description": "Face to look up the target label on. Defaults to face."},
+            **CABLE_FIELDS,
         },
+    }),
+    Tool(name="list_cables", description="Cable schedule for a rack design, including both endpoint faces, cable annotations and off-rack destinations.", inputSchema={
+        "type": "object",
+        "required": ["design_id"],
+        "properties": _DESIGN_ID,
+    }),
+    Tool(name="update_cable", description="Edit a cable's type, colour, label, label visibility or properties. Only the fields supplied are changed.", inputSchema={
+        "type": "object",
+        "required": ["design_id", "cable_id"],
+        "properties": {**_DESIGN_ID, "cable_id": {"type": "string"}, **CABLE_FIELDS},
     }),
     Tool(name="unpatch_cable", description="Remove a patched cable, front or rear.", inputSchema={
         "type": "object",
@@ -426,6 +469,11 @@ async def dispatch_rack(name: str, args: dict) -> Any:
     if name == "list_racks":
         state = await _load_state(design_id)
         return [_slim_rack(r, state["devices"]) for r in state["racks"]]
+
+    if name == "list_cables":
+        state = await _load_state(design_id)
+        by_mount = {d["id"]: d for d in state["devices"]}
+        return [_slim_cable(cable, by_mount) for cable in state["cables"]]
 
     if name == "get_rack":
         state = await _load_state(design_id)
@@ -531,7 +579,7 @@ async def dispatch_rack(name: str, args: dict) -> Any:
             "color": None,
             "status": "unknown",
             "port_visibility": "auto",
-            "ports": _seed_ports(plate),
+            "ports": _seed_ports(plate["ports"]),
             # Rack furniture has no rear worth describing: a plain one is drawn.
             "rear_faceplate_id": None,
             "rear_color": None,
@@ -587,11 +635,13 @@ async def dispatch_rack(name: str, args: dict) -> Any:
         face = _face_arg(args)
         plate = _plate_or_raise(args["faceplate_id"], face)
 
+        ports = _seed_ports(args.get("ports", plate["ports"]))
+
         if face == "rear":
             # The front plate owns the mount's size and slot: a rear plate only
             # swaps what the rear view draws and the ports it carries.
             mount["rear_faceplate_id"] = plate["id"]
-            mount["rear_ports"] = _seed_ports(plate)
+            mount["rear_ports"] = ports
             removed = _drop_stale_cables(state, mount)
             await _save_state(design_id, state)
             return {
@@ -615,7 +665,7 @@ async def dispatch_rack(name: str, args: dict) -> Any:
                 f"{plate['col_span']}-column plate. Free some room or pick a smaller faceplate."
             )
         mount["faceplate_id"] = plate["id"]
-        mount["ports"] = _seed_ports(plate)
+        mount["ports"] = ports
         mount.update(placed)
 
         # Cables point at front port ids that no longer exist on this mount. The
@@ -632,59 +682,75 @@ async def dispatch_rack(name: str, args: dict) -> Any:
     if name == "patch_cable":
         state = await _load_state(design_id)
         source = _mount_or_raise(state, args["from_mount_id"])
-        target = _mount_or_raise(state, args["to_mount_id"])
         face = _face_arg(args)
         from_port, from_face = _resolve_port(source, args["from_port"], face)
-        to_port, to_face = _resolve_port(target, args["to_port"], face)
-        if source["id"] == target["id"] and from_port["id"] == to_port["id"]:
-            raise ValueError("A cable cannot patch a port to itself.")
-        # The canvas draws one face at a time: a front-to-rear cable would end
-        # on a plate that is not on screen, and the backend refuses to store it.
-        if from_face != to_face:
-            raise ValueError(
-                "A cable cannot run from a front port to a rear port: "
-                f"{source['label']} {from_port['label']} is on the {from_face}, "
-                f"{target['label']} {to_port['label']} is on the {to_face}. "
-                "Patch front to front or rear to rear."
-            )
+        endpoints = [(source, from_port)]
+        external = args.get("to_external")
+        target, to_port = {}, {}
+        if external is not None:
+            external = external.strip()
+            if not external or "to_mount_id" in args or "to_port" in args:
+                raise ValueError("Supply a nonempty external destination or a target mount and port.")
+            to_face = None
+        else:
+            if not args.get("to_mount_id") or not args.get("to_port"):
+                raise ValueError("Supply a target mount and port or an external destination.")
+            target = _mount_or_raise(state, args["to_mount_id"])
+            target_face = _face_arg({"face": args.get("to_face", face)})
+            to_port, to_face = _resolve_port(target, args["to_port"], target_face)
+            if (source["id"], from_port["id"]) == (target["id"], to_port["id"]):
+                raise ValueError("A cable cannot patch a port to itself.")
+            endpoints.append((target, to_port))
 
-        for mount, port in ((source, from_port), (target, to_port)):
-            existing = _cable_on_port(state, mount["id"], port["id"])
-            if existing is not None:
+        for mount, port in endpoints:
+            existing = _cables_on_port(state, mount["id"], port["id"])
+            limit = port_cable_limit(mount, port)
+            if len(existing) >= limit:
                 raise ValueError(
-                    f"{mount['label']} port {port['label']} is already patched "
-                    f"(cable {existing['id']}). Unpatch it first."
+                    f"{mount['label']} port {port['label']} is already patched to its limit "
+                    f"({limit} cables). Unpatch one first."
                 )
 
-        cable_type = PORT_CABLE_TYPE.get(str(from_port.get("type")), "ethernet")
+        cable_type = default_cable_type(from_port, to_port)
         cable = {
             "id": str(uuid.uuid4()),
             "from_device_id": source["id"],
             "from_port_id": from_port["id"],
-            "to_device_id": target["id"],
-            "to_port_id": to_port["id"],
+            "to_device_id": target.get("id"),
+            "to_port_id": to_port.get("id"),
             "type": cable_type,
-            "color": args.get("color") or CABLE_COLORS[cable_type],
-            "label": args.get("label"),
-            "label_visible": args.get("label_visible", False),
+            "color": CABLE_COLORS[cable_type],
+            "label": None,
+            "label_visible": False,
             "properties": [],
         }
+        if external:
+            cable["to_external"] = external
+        cable.update(_cable_changes(args, cable))
         state["cables"].append(cable)
         await _save_state(design_id, state)
         return {
             "cable_id": cable["id"],
-            "type": cable_type,
+            "type": cable["type"],
             "face": from_face,
             "from": f"{source['label']} {from_port['label']}",
-            "to": f"{target['label']} {to_port['label']}",
+            "to": external or f"{target['label']} {to_port['label']}",
+            **({"to_face": to_face} if to_face and to_face != from_face else {}),
         }
+
+    if name == "update_cable":
+        state = await _load_state(design_id)
+        cable = _cable_or_raise(state, args["cable_id"])
+        changes = _cable_changes(args, cable)
+        if changes:
+            cable.update(changes)
+            await _save_state(design_id, state)
+        return _slim_cable(cable, {d["id"]: d for d in state["devices"]})
 
     if name == "unpatch_cable":
         state = await _load_state(design_id)
         cable_id = args["cable_id"]
-        cable = next((c for c in state["cables"] if c["id"] == cable_id), None)
-        if cable is None:
-            raise ValueError(f"Unknown cable {cable_id}. Call get_rack to list the cables.")
+        cable = _cable_or_raise(state, cable_id)
         face = _cable_face(cable, {d["id"]: d for d in state["devices"]})
         state["cables"] = [c for c in state["cables"] if c["id"] != cable_id]
         await _save_state(design_id, state)
@@ -830,7 +896,7 @@ async def _mount_device(design_id: str, args: dict[str, Any]) -> dict[str, Any]:
     ports = (
         [dict(p) for p in item.get("rack_ports") or []]
         if modelled
-        else _seed_ports(plate)
+        else _seed_ports(plate["ports"])
     )
 
     mount = {

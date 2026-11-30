@@ -11,6 +11,7 @@ from typing import Any
 from mcp.types import Tool
 
 from .backend_client import backend, safe_id
+from .rack_wiring import PORT_ITEMS
 
 # Fields shared by create and update, mirroring InventoryDeviceCreate /
 # InventoryDeviceUpdate (backend/app/schemas/scan.py). `_dispatch` forwards args
@@ -47,10 +48,10 @@ _RACK_MODEL_FIELDS = {
     "rack_u_height": {"type": "integer"},
     "rack_col_span": {"type": "integer"},
     "rack_color": {"type": "string"},
-    "rack_ports": {"type": "array", "items": {"type": "object"}, "description": "Ports on the faceplate: [{id, label, type, x, y}]."},
+    "rack_ports": {"type": "array", "items": PORT_ITEMS, "description": "Ports on the faceplate: [{id, label, type, x, y}]."},
     "rack_rear_faceplate_id": {"type": "string", "description": "Plate drawn on the rear of the device. Call list_faceplates with face='rear' for ids."},
     "rack_rear_color": {"type": "string", "description": "Rear panel fill, a hex colour like '#1a2b3c'."},
-    "rack_rear_ports": {"type": "array", "items": {"type": "object"}, "description": "Ports on the rear plate: [{id, label, type, x, y}], as seen from behind. A port id must not also be on the front."},
+    "rack_rear_ports": {"type": "array", "items": PORT_ITEMS, "description": "Ports on the rear plate: [{id, label, type, x, y}], as seen from behind. A port id must not also be on the front."},
 }
 
 DEVICE_TOOLS = [

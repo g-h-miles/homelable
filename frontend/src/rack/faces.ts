@@ -36,32 +36,32 @@ export function findPort(device: RackDevice | undefined, portId: string): Port |
   )
 }
 
-/**
- * The face a cable runs on.
- *
- * A cable carries no face of its own: both its ends are on the same one, and
- * that is the one. A cable whose ports are gone reads as a front cable, which
- * is where it was drawn before the rear existed.
- */
+/** The source face, falling back to the target for an older dangling cable. */
 export function cableFace(cable: Cable, devices: RackDevice[]): RackFace {
   const from = devices.find((d) => d.id === cable.from.deviceId)
-  const to = devices.find((d) => d.id === cable.to.deviceId)
-  return portFace(from, cable.from.portId) ?? portFace(to, cable.to.portId) ?? 'front'
+  const to = cable.to && devices.find((d) => d.id === cable.to?.deviceId)
+  return portFace(from, cable.from.portId) ?? (cable.to && portFace(to || undefined, cable.to.portId)) ?? 'front'
 }
 
-/** The cables that run on `face` — each face shows only its own. */
+/** Cross-face cables appear on both sides, each showing the local endpoint. */
 export function cablesOnFace(cables: Cable[], devices: RackDevice[], face: RackFace): Cable[] {
-  // One lookup per device rather than a scan per cable end.
   const faceOfPort = new Map<string, RackFace>()
   for (const device of devices) {
     for (const port of device.ports) faceOfPort.set(`${device.id}:${port.id}`, 'front')
     for (const port of device.rearPorts ?? []) faceOfPort.set(`${device.id}:${port.id}`, 'rear')
   }
-  return cables.filter((cable) => {
-    const cableOn =
-      faceOfPort.get(`${cable.from.deviceId}:${cable.from.portId}`) ??
-      faceOfPort.get(`${cable.to.deviceId}:${cable.to.portId}`) ??
-      'front'
-    return cableOn === face
+  return cables.filter(({ from, to }) => {
+    const start = faceOfPort.get(`${from.deviceId}:${from.portId}`)
+    const end = to && faceOfPort.get(`${to.deviceId}:${to.portId}`)
+    return start === face || end === face || (!start && !end && face === 'front')
   })
+}
+
+export function describeCablePort(devices: RackDevice[], ref: Cable['from']) {
+  const device = devices.find((d) => d.id === ref.deviceId)
+  return {
+    device: device?.label ?? ref.deviceId,
+    port: findPort(device, ref.portId)?.label ?? ref.portId,
+    face: portFace(device, ref.portId),
+  }
 }

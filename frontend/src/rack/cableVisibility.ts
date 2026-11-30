@@ -28,7 +28,7 @@ export function visibleCables(cables: Cable[], focus: CableFocus): Cable[] {
     // selection would drag its neighbours back on screen with it.
     if (focus.visibility === 'hidden') return false
     if (!focus.focusDeviceId) return false
-    return cable.from.deviceId === focus.focusDeviceId || cable.to.deviceId === focus.focusDeviceId
+    return cable.from.deviceId === focus.focusDeviceId || cable.to?.deviceId === focus.focusDeviceId
   })
 }
 
@@ -37,7 +37,7 @@ export function patchedPortIds(cables: Cable[], focus: CableFocus): Set<string> 
   const ids = new Set<string>()
   for (const cable of visibleCables(cables, focus)) {
     ids.add(cable.from.portId)
-    ids.add(cable.to.portId)
+    if (cable.to) ids.add(cable.to.portId)
   }
   return ids
 }

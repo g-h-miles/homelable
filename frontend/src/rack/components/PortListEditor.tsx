@@ -12,6 +12,13 @@ import { nextPortSpot } from '../portLayout'
 import { generateUUID } from '@/utils/uuid'
 import { PORT_TYPES, type Port, type PortType } from '@/types'
 
+const PORT_LABELS: Record<PortType, string> = {
+  rj45: 'RJ45', sfp: 'SFP', 'sfp+': 'SFP+', hdmi: 'HDMI', rca: 'RCA',
+  xlr: 'XLR', trs: 'TRS ¼″', speaker: 'Speaker', phoenix: 'Phoenix',
+  db25: 'DB25', toslink: 'TOSLINK', bnc: 'BNC', usb: 'USB', trigger: 'Trigger',
+  'ac-outlet': 'NEMA 5-15R', 'iec-c14': 'IEC C14', 'iec-c13': 'IEC C13',
+}
+
 interface Props {
   ports: Port[]
   onChange: (ports: Port[]) => void
@@ -40,6 +47,8 @@ export function PortListEditor({
   const Noun = noun.charAt(0).toUpperCase() + noun.slice(1)
   const patch = (portId: string, fields: Partial<Port>) =>
     onChange(ports.map((p) => (p.id === portId ? { ...p, ...fields } : p)))
+
+  const selected = ports.find((port) => port.id === selectedPortId)
 
   const add = () => {
     // A new port continues the last row instead of landing on the middle of the
@@ -111,14 +120,14 @@ export function PortListEditor({
               onChange={(e) => patch(port.id, { label: e.target.value })}
             />
             <select
-              className="h-6 shrink-0 cursor-pointer rounded bg-transparent text-[11px] text-muted-foreground outline-none hover:text-foreground"
+              className="h-6 max-w-[55%] shrink-0 cursor-pointer rounded bg-transparent text-[11px] text-muted-foreground outline-none hover:text-foreground"
               aria-label={`${Noun} ${port.label} type`}
               value={port.type}
               onChange={(e) => patch(port.id, { type: e.target.value as PortType })}
             >
               {PORT_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {PORT_LABELS[t]}
                 </option>
               ))}
             </select>
@@ -136,6 +145,25 @@ export function PortListEditor({
           <li className="col-span-2 text-[11px] text-muted-foreground">No port on this plate.</li>
         )}
       </ul>
+      {selected && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Cable limit for {selected.label}
+          <input
+            type="number"
+            min={1}
+            step={1}
+            placeholder="Auto"
+            className="h-7 w-20 rounded border border-border bg-secondary px-2"
+            value={selected.maxCables ?? ''}
+            onChange={(e) => {
+              const limit = e.target.valueAsNumber
+              if (!e.target.value || (Number.isSafeInteger(limit) && limit >= 1)) {
+                patch(selected.id, { maxCables: Number.isNaN(limit) ? undefined : limit })
+              }
+            }}
+          />
+        </label>
+      )}
     </div>
   )
 }

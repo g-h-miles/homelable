@@ -14,6 +14,7 @@
  * badges, then three columns — identity / operations / curation — so a device
  * reads in one screen instead of a scrolling column of key-value pairs.
  */
+import { asPorts, fromPorts } from '@/utils/rackSerializer'
 import { useEffect, useRef, useState } from 'react'
 import {
   BookOpen,
@@ -286,10 +287,10 @@ function toRackModel(d: InventoryEntry): DeviceRackModel | null {
     color: d.rack_color ?? null,
     textColor: d.rack_text_color ?? null,
     bayColor: d.rack_bay_color ?? null,
-    ports: d.rack_ports ?? [],
+    ports: asPorts(d.rack_ports ?? []),
     rearFaceplateId: d.rack_rear_faceplate_id ?? null,
     rearColor: d.rack_rear_color ?? null,
-    rearPorts: d.rack_rear_ports ?? [],
+    rearPorts: asPorts(d.rack_rear_ports ?? []),
   }
 }
 
@@ -521,10 +522,10 @@ export function InventoryDeviceModal({ device, onClose, onApprove, onHide, onIgn
               rack_color: rackModel.color,
               rack_text_color: rackModel.textColor ?? null,
               rack_bay_color: rackModel.bayColor ?? null,
-              rack_ports: rackModel.ports,
+              rack_ports: fromPorts(rackModel.ports),
               rack_rear_faceplate_id: rackModel.rearFaceplateId ?? null,
               rack_rear_color: rackModel.rearColor ?? null,
-              rack_rear_ports: rackModel.rearPorts ?? [],
+              rack_rear_ports: fromPorts(rackModel.rearPorts ?? []),
             }
           : {}),
       })

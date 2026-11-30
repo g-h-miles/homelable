@@ -12,15 +12,10 @@ import { Cable as CableIcon, LocateFixed, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PropertyList } from '@/components/common/PropertyList'
-import { CABLE_COLOR_PRESETS, CABLE_COLORS, CABLE_PROPERTY_SUGGESTIONS } from '../rackDefaults'
+import { CABLE_COLOR_PRESETS, CABLE_COLORS, CABLE_PROPERTY_SUGGESTIONS, CABLE_TYPE_LABELS } from '../rackDefaults'
 import { useRackStore } from '../store'
-import { findPort } from '../faces'
-import type { CableProperty, CableType, RackDevice } from '@/types'
-
-const TYPE_LABELS: Record<CableType, string> = {
-  ethernet: 'Ethernet',
-  fiber: 'Fibre',
-}
+import { describeCablePort } from '../faces'
+import { CABLE_TYPES, type CableProperty, type CableType } from '@/types'
 
 export function RackCablePanel() {
   const cables = useRackStore((s) => s.cables)
@@ -34,17 +29,8 @@ export function RackCablePanel() {
   const cable = cables.find((c) => c.id === selectedCableId)
   if (!cable) return null
 
-  const endpoint = (ref: { deviceId: string; portId: string }) => {
-    const device: RackDevice | undefined = devices.find((d) => d.id === ref.deviceId)
-    return {
-      device: device?.label ?? 'Unknown device',
-      // Either face: a rear cable ends on rear ports.
-      port: findPort(device, ref.portId)?.label ?? '—',
-    }
-  }
-
-  const from = endpoint(cable.from)
-  const to = endpoint(cable.to)
+  const from = describeCablePort(devices, cable.from)
+  const to = cable.to && describeCablePort(devices, cable.to)
   const properties: CableProperty[] = cable.properties ?? []
 
   const handleType = (type: CableType) => {
@@ -76,27 +62,20 @@ export function RackCablePanel() {
       <div className="flex flex-col gap-2 px-4 py-3 border-b border-border">
         <span className="text-xs text-muted-foreground">Endpoints</span>
         <EndpointRow side="A" device={from.device} port={from.port} />
-        <EndpointRow side="B" device={to.device} port={to.port} />
+        <EndpointRow side="B" device={to?.device ?? cable.toExternal ?? "—"} port={to?.port} />
       </div>
 
       {/* Type */}
       <div className="px-4 py-3 border-b border-border">
         <span className="text-xs text-muted-foreground">Type</span>
-        <div className="mt-2 flex gap-1.5">
-          {(Object.keys(TYPE_LABELS) as CableType[]).map((type) => (
-            <button
-              key={type}
-              onClick={() => handleType(type)}
-              className={`flex-1 rounded border px-2 py-1 text-[11px] transition-colors cursor-pointer ${
-                cable.type === type
-                  ? 'border-primary bg-primary/10 text-primary'
-                  : 'border-border text-muted-foreground hover:border-muted-foreground'
-              }`}
-            >
-              {TYPE_LABELS[type]}
-            </button>
-          ))}
-        </div>
+        <select
+          aria-label="Cable type"
+          className="mt-2 h-8 w-full rounded border border-border bg-secondary px-2 text-xs"
+          value={cable.type}
+          onChange={(e) => handleType(e.target.value as CableType)}
+        >
+          {CABLE_TYPES.map((type) => <option key={type} value={type}>{CABLE_TYPE_LABELS[type]}</option>)}
+        </select>
       </div>
 
       {/* Colour */}
@@ -227,12 +206,12 @@ function HexField({ value, fallback, onCommit }: {
   )
 }
 
-function EndpointRow({ side, device, port }: { side: string; device: string; port: string }) {
+function EndpointRow({ side, device, port }: { side: string; device: string; port?: string }) {
   return (
     <div className="flex items-baseline gap-2 min-w-0">
       <span className="w-3 shrink-0 text-[10px] text-muted-foreground">{side}</span>
-      <span className="truncate text-xs text-foreground" title={device}>{device}</span>
-      <span className="ml-auto shrink-0 font-mono text-[11px] text-primary" title={port}>{port}</span>
+      <span className="min-w-0 break-words text-xs text-foreground">{device}</span>
+      {port && <span className="ml-auto shrink-0 font-mono text-[11px] text-primary">{port}</span>}
     </div>
   )
 }
