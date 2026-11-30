@@ -165,7 +165,9 @@ async def copy_design(
     src_cables = (await db.execute(select(RackCable).where(RackCable.design_id == source_id))).scalars().all()
     cable_skip = {"id", "design_id", "from_device_id", "to_device_id", "created_at"}
     for c_row in src_cables:
-        if c_row.from_device_id not in rack_device_id_map or c_row.to_device_id not in rack_device_id_map:
+        if c_row.from_device_id not in rack_device_id_map or (
+            c_row.to_device_id is not None and c_row.to_device_id not in rack_device_id_map
+        ):
             continue
         cols = {
             c.name: getattr(c_row, c.name) for c in RackCable.__table__.columns if c.name not in cable_skip
@@ -175,7 +177,7 @@ async def copy_design(
                 id=str(uuid.uuid4()),
                 design_id=new_design.id,
                 from_device_id=rack_device_id_map[c_row.from_device_id],
-                to_device_id=rack_device_id_map[c_row.to_device_id],
+                to_device_id=rack_device_id_map[c_row.to_device_id] if c_row.to_device_id is not None else None,
                 **cols,
             )
         )

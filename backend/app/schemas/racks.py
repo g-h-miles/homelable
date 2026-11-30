@@ -7,7 +7,20 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 # Kept in sync with the frontend rack model (frontend/src/types).
 WIDTH_STANDARDS = {"19", "10"}
 NUMBERINGS = {"bottom-up", "top-down"}
-CABLE_TYPES = {"ethernet", "fiber"}
+PORT_CABLE_TYPE = {
+    "rj45": "ethernet", "sfp": "fiber", "sfp+": "fiber",
+    "hdmi": "hdmi", "rca": "analog", "xlr": "analog", "trs": "analog",
+    "speaker": "speaker", "phoenix": "speaker", "db25": "db25-breakout",
+    "toslink": "optical", "bnc": "digital-coax", "usb": "usb", "trigger": "trigger",
+    "ac-outlet": "power", "iec-c14": "power", "iec-c13": "power",
+}
+PORT_TYPES = set(PORT_CABLE_TYPE)
+CABLE_COLORS = {
+    "ethernet": "#39d353", "fiber": "#f0a500", "hdmi": "#60a5fa", "analog": "#c084fc",
+    "speaker": "#fb7185", "digital-coax": "#22d3ee", "optical": "#fde047",
+    "db25-breakout": "#fb923c", "trigger": "#a3e635", "usb": "#94a3b8",
+    "power": "#000000",
+}
 # When a mount draws its ports; "auto" leaves the faceplate in charge.
 PORT_VISIBILITIES = {"auto", "always", "hover"}
 # 12-column horizontal grid: full = 12, half = 6, third = 4, quarter = 3.
@@ -37,6 +50,43 @@ def port_ids(ports: Any) -> set[str]:
     if not isinstance(ports, list):
         return set()
     return {str(p["id"]) for p in ports if isinstance(p, dict) and p.get("id")}
+
+
+def validate_rack_ports(ports: list[Any]) -> list[Any]:
+    """Validate connector types and capacity without rewriting legacy port JSON."""
+    validated = []
+    for port in ports:
+        if isinstance(port, dict) and port.get("id"):
+            port_type = port.get("type", "rj45")
+            if not isinstance(port_type, str) or port_type not in PORT_TYPES:
+                raise ValueError(f"Port {port['id']} type must be one of {sorted(PORT_TYPES)}")
+            # Custom plates and older clients can send the frontend spelling.
+            limit = port.get("max_cables", port.get("maxCables"))
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError(f"Port {port['id']} max_cables must be a positive integer")
+            if "maxCables" in port:
+                port = {key: value for key, value in port.items() if key != "maxCables"}
+                if limit is not None:
+                    port["max_cables"] = limit
+        validated.append(port)
+    return validated
+
+
+def port_cable_limit(port: dict[str, Any], faceplate_id: str) -> int:
+    limit = port.get("max_cables", port.get("maxCables"))
+    if type(limit) is int and limit > 0:
+        return limit
+    if port.get("type") in ("ac-outlet", "iec-c14", "iec-c13"):
+        return 1
+    if port.get("type") in ("db25", "phoenix"):
+        return 8
+    return 2 if faceplate_id in ("patch-24", "patch-fiber-12") else 1
+
+
+def default_cable_type(source: str | None, target: str | None) -> str:
+    if "db25" in (source, target):
+        return "db25-breakout"
+    return PORT_CABLE_TYPE.get(source or "") or PORT_CABLE_TYPE.get(target or "", "ethernet")
 
 
 def shared_port_ids(front: Any, rear: Any) -> set[str]:
@@ -116,6 +166,11 @@ class RackDeviceSave(BaseModel):
         """NULL is what a mount saved before the rear view carries."""
         return v if isinstance(v, list) else []
 
+    @field_validator("ports", "rear_ports")
+    @classmethod
+    def _validate_port_types(cls, v: list[Any]) -> list[Any]:
+        return validate_rack_ports(v)
+
     @property
     def sends_rear(self) -> bool:
         """Whether this payload states the rear side at all."""
@@ -177,10 +232,11 @@ class RackCableSave(BaseModel):
     id: str
     from_device_id: str
     from_port_id: str
-    to_device_id: str
-    to_port_id: str
-    type: str = "ethernet"
-    color: str = "#39d353"
+    to_device_id: str | None = None
+    to_port_id: str | None = None
+    to_external: str | None = None
+    type: str | None = None
+    color: str | None = None
     label: str | None = None
     label_visible: bool = False
     # Annotation plate position, in canvas units from the run's midpoint.
@@ -195,10 +251,22 @@ class RackCableSave(BaseModel):
 
     @field_validator("type")
     @classmethod
-    def _known_type(cls, v: str) -> str:
-        if v not in CABLE_TYPES:
-            raise ValueError(f"type must be one of {sorted(CABLE_TYPES)}")
+    def _known_type(cls, v: str | None) -> str | None:
+        if v is not None and v not in CABLE_COLORS:
+            raise ValueError(f"type must be one of {sorted(CABLE_COLORS)}")
         return v
+
+    @model_validator(mode="after")
+    def _one_destination(self) -> "RackCableSave":
+        if self.to_external is not None:
+            self.to_external = self.to_external.strip()
+            if not self.to_external or self.to_device_id is not None or self.to_port_id is not None:
+                raise ValueError("Supply a nonempty external destination or a target device and port")
+        elif not self.to_device_id or not self.to_port_id:
+            raise ValueError("Supply a target device and port or an external destination")
+        elif (self.from_device_id, self.from_port_id) == (self.to_device_id, self.to_port_id):
+            raise ValueError("A cable cannot patch a port to itself")
+        return self
 
     @field_validator("properties", mode="before")
     @classmethod
@@ -273,30 +341,6 @@ class RackSaveRequest(BaseModel):
                         )
         return self
 
-    @model_validator(mode="after")
-    def _cables_stay_on_one_face(self) -> "RackSaveRequest":
-        """A cable joins two front ports or two rear ports, never one of each.
-
-        The canvas draws one face at a time, so a front-to-rear cable would have
-        an end on a plate that is not on screen. An endpoint whose port this
-        payload does not list is left alone — ports are opaque JSON here, and
-        the load overlays the inventory row's own list onto the mount anyway.
-        """
-        faces: dict[tuple[str, str], str] = {}
-        for device in self.devices:
-            for port_id in port_ids(device.ports):
-                faces[(device.id, port_id)] = "front"
-            for port_id in port_ids(device.rear_ports):
-                faces[(device.id, port_id)] = "rear"
-        for cable in self.cables:
-            start = faces.get((cable.from_device_id, cable.from_port_id))
-            end = faces.get((cable.to_device_id, cable.to_port_id))
-            if start and end and start != end:
-                raise ValueError(
-                    f"Cable {cable.id} joins a {start} port to a {end} port; "
-                    "a cable stays on one face of the rack"
-                )
-        return self
 
 
 class RackResponse(BaseModel):
@@ -360,8 +404,9 @@ class RackCableResponse(BaseModel):
     design_id: str
     from_device_id: str
     from_port_id: str
-    to_device_id: str
-    to_port_id: str
+    to_device_id: str | None = None
+    to_port_id: str | None = None
+    to_external: str | None = None
     type: str
     color: str
     label: str | None = None

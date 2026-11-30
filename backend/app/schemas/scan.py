@@ -3,7 +3,7 @@ from typing import Any
 
 from pydantic import BaseModel, field_validator, model_validator
 
-from app.schemas.racks import RACK_COLUMNS, hex_color_or_none, shared_port_ids
+from app.schemas.racks import RACK_COLUMNS, hex_color_or_none, shared_port_ids, validate_rack_ports
 
 # Tallest plate the rack canvas offers; `MAX_RACK_U` on the frontend.
 MAX_PLATE_U = 48
@@ -225,7 +225,7 @@ class InventoryDeviceUpdate(BaseModel):
         """A port with no id is not a port: no cable could ever name it."""
         if v is None:
             return None
-        return [p for p in v if isinstance(p, dict) and p.get("id")]
+        return validate_rack_ports([p for p in v if isinstance(p, dict) and p.get("id")])
 
     @model_validator(mode="after")
     def _port_ids_are_unique_across_faces(self) -> "InventoryDeviceUpdate":

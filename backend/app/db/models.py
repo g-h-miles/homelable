@@ -208,7 +208,7 @@ class RackDevice(Base):
 
 
 class RackCable(Base):
-    """A patch between two rack device ports.
+    """A patch from a rack device port to another port or an external location.
 
     Not an `Edge`: rack cables are port-to-port and may cross racks, so they are
     their own relation rather than a canvas edge.
@@ -222,10 +222,9 @@ class RackCable(Base):
         String, ForeignKey("rack_devices.id", ondelete="CASCADE"), nullable=False
     )
     from_port_id: Mapped[str] = mapped_column(String, nullable=False)
-    to_device_id: Mapped[str] = mapped_column(
-        String, ForeignKey("rack_devices.id", ondelete="CASCADE"), nullable=False
-    )
-    to_port_id: Mapped[str] = mapped_column(String, nullable=False)
+    to_device_id: Mapped[str | None] = mapped_column(String, ForeignKey("rack_devices.id", ondelete="CASCADE"))
+    to_port_id: Mapped[str | None] = mapped_column(String)
+    to_external: Mapped[str | None] = mapped_column(String)
     type: Mapped[str] = mapped_column(String, default="ethernet")
     color: Mapped[str] = mapped_column(String, default="#39d353")
     label: Mapped[str | None] = mapped_column(String, nullable=True)

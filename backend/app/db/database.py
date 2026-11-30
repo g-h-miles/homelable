@@ -277,6 +277,43 @@ async def _rename_legacy_tables(conn: AsyncConnection) -> None:
     )
 
 
+async def _migrate_rack_cable_destinations(conn: AsyncConnection) -> None:
+    """SQLite needs a table rebuild to drop the target columns' NOT NULL constraints."""
+    info = (await conn.exec_driver_sql("PRAGMA table_info(rack_cables)")).fetchall()
+    if any(column[1] == "to_external" for column in info):
+        return
+
+    logger.info("Migrating rack_cables: allow external destinations")
+    # Copy all existing fields, including annotation offsets and timestamps. A
+    # savepoint keeps the create/copy/swap atomic under SQLite's legacy DDL mode.
+    async with conn.begin_nested():
+        await conn.exec_driver_sql("""
+            CREATE TABLE rack_cables_new (
+                id VARCHAR NOT NULL PRIMARY KEY,
+                design_id VARCHAR NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
+                from_device_id VARCHAR NOT NULL REFERENCES rack_devices(id) ON DELETE CASCADE,
+                from_port_id VARCHAR NOT NULL,
+                to_device_id VARCHAR REFERENCES rack_devices(id) ON DELETE CASCADE,
+                to_port_id VARCHAR,
+                to_external VARCHAR,
+                type VARCHAR, color VARCHAR, label VARCHAR,
+                label_visible BOOLEAN NOT NULL DEFAULT 0,
+                label_offset_x FLOAT NOT NULL DEFAULT 0,
+                label_offset_y FLOAT NOT NULL DEFAULT 0,
+                properties JSON, created_at DATETIME
+            )
+        """)
+        columns = (
+            "id, design_id, from_device_id, from_port_id, to_device_id, to_port_id, type, "
+            "color, label, label_visible, label_offset_x, label_offset_y, properties, created_at"
+        )
+        await conn.exec_driver_sql(
+            f"INSERT INTO rack_cables_new ({columns}) SELECT {columns} FROM rack_cables"
+        )
+        await conn.exec_driver_sql("DROP TABLE rack_cables")
+        await conn.exec_driver_sql("ALTER TABLE rack_cables_new RENAME TO rack_cables")
+
+
 async def init_db() -> None:
     _backup_db()
     async with engine.begin() as conn:
@@ -533,6 +570,8 @@ async def init_db() -> None:
             await conn.exec_driver_sql(
                 "UPDATE rack_cables SET properties = '[]' WHERE properties IS NULL"
             )
+
+        await _migrate_rack_cable_destinations(conn)
 
         # Label and port-bay colour overrides on a mount. NULL — every existing
         # row — keeps the renderer's defaults.
