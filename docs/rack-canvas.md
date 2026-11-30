@@ -20,7 +20,7 @@ lands on.
 - **Racks** — any U height, 19" or 10" wide, bottom-up or top-down numbering, per-rack frame / rail / interior colours, open or enclosed.
 - **Mounted gear** — a device occupies a U range and part of a 12-column width grid, so half- and third-width machines share a U.
 - **Faceplates** — a visual catalog of plates (servers, switches, routers, patch panels, UPS, PDUs, desktop NAS towers, shelves, blanks, cable managers) drawn as vector artwork that scales with the rack.
-- **Ports & patching** — RJ45 and SFP ports per device, cabled port-to-port by dragging from one to the other, across racks if needed.
+- **Ports & patching** — Network, AV and power ports, with runs between ports or to off-rack destinations.
 - **Front and rear** — flip the canvas to see the racks from behind: every device wears its rear plate, with its own rear ports and its own cables.
 - **Device Inventory** 🔒 — a mount points at a real inventory entry, so a rack shows the same devices your scans found, and gear you rack by hand joins that inventory.
 - **Live status** 🔒 — a mount can follow the status check already configured on the matching diagram node, and light its plate LED accordingly.
@@ -86,7 +86,7 @@ Then set:
 | Column / width | Full, half, third, sixth or quarter of the rack width. |
 | Status | A fixed colour, or **Check device** 🔒 — see below. |
 | Colour | Overrides the plate's default tint. |
-| Ports | The list of RJ45 / SFP ports, seeded by the faceplate and editable afterwards. |
+| Ports | The connectors, seeded by the faceplate and editable afterwards. Select a port to override its cable limit. |
 | Rear panel | The other side of the device: its rear plate, rear colour and rear ports — see [Rear view](#rear-view). |
 
 **Double-click a plate** to reopen this modal on an existing mount; a single
@@ -151,9 +151,12 @@ colours follow the active app theme.
 
 ## Ports and patching
 
-Ports are **RJ45** or **SFP/SFP+**, drawn as real jack artwork at a fixed size so
-plates of different heights line up. Power outlets are artwork only — they are
-never a cable endpoint.
+Ports are drawn at a fixed size across plates. The editor offers RJ45, SFP and
+SFP+ for networking, and HDMI, RCA, XLR, ¼″ TRS, speaker terminals, Phoenix
+(Euroblock), DB25, TOSLINK, BNC, USB and 3.5 mm trigger for AV. Power ports are
+NEMA 5-15R (`ac-outlet`), IEC C14 inlets and IEC C13 receptacles.
+To cable sockets drawn by a plate's outlet artwork, place power ports over
+them. Stock plates with only outlet artwork have no patch points there.
 
 Patch-facing gear (switches, patch panels) shows its ports permanently;
 everything else reveals them on hover, on selection, or when cables are shown.
@@ -164,9 +167,19 @@ To cable:
 2. **Drag from one port to another** — a dashed rubber band follows the pointer.
    Clicking the two ports in turn works just as well. **Escape** drops a
    half-drawn patch.
-3. Repeat. One cable per port; copper or fibre follows the port you start from.
-4. Click **Exit patching** when done — the canvas returns to the cable visibility
+3. For a run to another room or wall plate, click its rack port, choose
+   **Off-rack**, and enter the destination. The run ends in a tag outside the
+   nearest rack rail.
+4. For a front-to-rear run, click the source port, switch faces, and click the
+   destination port. Each face shows a stub naming the port on the other side.
+5. Click **Exit patching** when done — the canvas returns to the cable visibility
    it had before.
+
+A port takes one cable by default. DB25 and Phoenix ports take eight, and
+legacy patch panel ports take two. Select a port in the editor to set a
+different **Cable limit**. Mixed connectors are allowed. DB25 at either end
+defaults to a DB25 breakout. Other runs default to the source connector's
+kind, which you can change in the cable panel.
 
 To unplug: **click the cable** (it gets an accent halo), then press
 **Delete/Backspace** or click **Unplug** in the header. A stray click never
@@ -183,8 +196,8 @@ have selected stays drawn whatever that select says.
 
 | Field | What it does |
 |---|---|
-| Endpoints | The two devices and ports the run connects. Read-only: move a patch by unplugging it and drawing it again. |
-| Type | Ethernet or fibre. A cable still wearing its type's default colour is recoloured to match; a colour you picked yourself is kept. |
+| Endpoints | The two ports or the off-rack destination. Read-only: move a patch by unplugging it and drawing it again. |
+| Type | The cable kind sets its line style and default colour. A custom colour stays when the kind changes. |
 | Colour | The sheath colours you actually have on the shelf, plus a free hex field for anything else. |
 | Label | A name for the run — "Uplink to core", a patch-panel reference. **Show on canvas** prints it next to the cable. |
 | Properties | Anything else worth recording: length, VLAN, speed, category, patch reference. Same editor as a node's properties on a diagram — a label, a value, an optional icon, and an eye that decides whether it shows on the canvas. |
@@ -193,6 +206,12 @@ have selected stays drawn whatever that select says.
 What you tick as visible is drawn on a small plate at the middle of the run, so a
 rack photo exports with its cable lengths and VLANs on it. Everything else stays
 in the panel, one click away.
+
+### Cable schedule
+
+Click **Cable schedule** to list the whole design, including cables on either
+face and every property. Click a column heading to sort, and **Export CSV**
+to download the rows in that order for printing or sharing.
 
 ### Import links 🔒
 
@@ -213,8 +232,8 @@ A rack has two sides. **Front / Rear** in the header flips the whole canvas:
   same size. The U numbers stay on the same side, so U12 is still U12.
 - Each device wears its **rear plate** and shows its **rear ports**. A device
   with no rear plate yet shows a plain plate carrying its name.
-- Each face shows **only its own cables**. A rack printed with *· rear* in its
-  title is the rear, so an exported image says which side it is.
+- Each face shows the runs attached to its ports. A rack printed with *· rear*
+  in its title is the rear, so an exported image says which side it is.
 
 Moving and mounting gear works the same in both views — a device dropped on the
 left in the rear view lands on the right of the rack.
@@ -238,13 +257,9 @@ and it can be edited from the inventory's device modal too. Rack furniture
 
 ### Patching on the rear
 
-Switch to **Rear**, click **Patch**, and cable rear ports exactly as you cable
-front ones: drag port to port, one cable per port, copper or fibre following the
-port you start from.
-
-A cable stays on **one face**: front port to front port, or rear port to rear
-port. The canvas draws one side at a time, so a front-to-rear cable would end on
-a plate that is not on screen — it is refused.
+Switch to **Rear** and click **Patch** to wire rear ports. On a run spanning
+both faces, the two tags represent one cable and the schedule shows both
+endpoint faces.
 
 > **Patch panels.** Before the rear view, a patch panel port took two cables —
 > the wall run and the patch to the switch — because there was only a front to
@@ -287,7 +302,6 @@ whichever face — front or rear — is on screen.
 ## Known limits
 
 - No half-depth pairing: a device takes its slot on both faces, so two short devices cannot share a U back to back.
-- A cable cannot run from a front port to a rear port.
 - No 0U side-mounted PDU.
 - No power draw or outlet budgeting.
 - No undo/redo on a rack canvas (the diagram canvas keeps its own).

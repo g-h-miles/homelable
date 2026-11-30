@@ -101,7 +101,7 @@ describe('RackFlowNode patching', () => {
   /** Two mounted ports in this rack that nothing is plugged into yet. */
   function freePorts() {
     const patched = new Set(
-      store().cables.flatMap((c) => [c.from.portId, c.to.portId]),
+      store().cables.flatMap((c) => [c.from.portId, c.to?.portId]),
     )
     const found = store()
       .devices.filter((d) => d.rackId === store().racks[0].id)
@@ -140,7 +140,7 @@ describe('RackFlowNode patching', () => {
     expect(store().cables).toHaveLength(before + 1)
     const created = store().cables[store().cables.length - 1]
     expect(created.from.portId).toBe(a.port.id)
-    expect(created.to.portId).toBe(b.port.id)
+    expect(created.to?.portId).toBe(b.port.id)
   })
 
   it('says so when the release lands on a port that is already full', () => {
@@ -205,9 +205,9 @@ describe('RackFlowNode port visibility', () => {
   function crossCable() {
     const sw = store().devices.find((d) => d.faceplateId === 'switch-24')!
     const cable = store().cables.find(
-      (c) => c.from.deviceId === sw.id || c.to.deviceId === sw.id,
+      (c) => c.from.deviceId === sw.id || c.to?.deviceId === sw.id,
     )!
-    const farId = cable.from.deviceId === sw.id ? cable.to.deviceId : cable.from.deviceId
+    const farId = cable.from.deviceId === sw.id ? cable.to?.deviceId : cable.from.deviceId
     return { sw, cable, far: store().devices.find((d) => d.id === farId)! }
   }
 
@@ -346,7 +346,7 @@ describe('RackFlowNode rear view', () => {
 
     expect(store().cables).toHaveLength(before + 1)
     const created = store().cables.at(-1)!
-    expect([created.from.portId, created.to.portId]).toEqual([a.id, b.id])
+    expect([created.from.portId, created.to?.portId]).toEqual([a.id, b.id])
   })
 
   it('stores a rear-view drop on the mirrored columns', () => {

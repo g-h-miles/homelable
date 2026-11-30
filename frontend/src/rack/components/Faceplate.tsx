@@ -198,7 +198,7 @@ function drawElement(el: FaceplateElement, i: number, w: number, h: number, bayF
         />
       )
     case 'outlets': {
-      // C13-style outlets: artwork only, never a cable endpoint.
+      // Outlets are background artwork. Ports declared at these positions draw above them.
       const slotW = (el.w * w) / el.count
       const outletW = Math.min(slotW * 0.72, el.h * h * 0.9)
       const outletH = Math.min(el.h * h, outletW * 0.85)

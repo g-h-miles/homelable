@@ -13,6 +13,7 @@ from app.db.database import (
     RACK_CABLE_MIGRATIONS,
     RACK_DEVICE_COLOR_MIGRATIONS,
     RACK_REAR_MIGRATIONS,
+    _migrate_rack_cable_destinations,
     _try_migrate,
 )
 
@@ -125,3 +126,37 @@ async def test_adds_the_rear_columns_to_legacy_tables(tmp_path):
     # Existing rows keep their front panel and gain no rear.
     assert tuple(mount) == ("switch-24", None, None, None)
     assert tuple(entry) == ("switch-24", None, None, None)
+
+
+async def test_nullable_destinations_migration_preserves_existing_cables(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'legacy.db'}")
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(LEGACY_RACK_CABLES)
+        for label, sql in RACK_CABLE_MIGRATIONS:
+            await _try_migrate(conn, sql, label=label)
+        await conn.exec_driver_sql(
+            "INSERT INTO rack_cables (id, design_id, from_device_id, from_port_id, to_device_id, "
+            "to_port_id, type, label_visible, label_offset_x, created_at) "
+            "VALUES ('leg', 'd', 'a', 'p1', 'b', 'p2', 'fiber', 1, 13.5, '2026-01-01')"
+        )
+    for _ in range(2):
+        async with engine.begin() as conn:
+            await _migrate_rack_cable_destinations(conn)
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO rack_cables (id, design_id, from_device_id, from_port_id, to_external) "
+            "VALUES ('off', 'd', 'a', 'p3', 'Outside')"
+        )
+        rows = (await conn.exec_driver_sql(
+            "SELECT to_device_id, to_port_id, to_external, type, label_visible, label_offset_x, created_at "
+            "FROM rack_cables ORDER BY id"
+        )).all()
+        foreign_keys = (await conn.exec_driver_sql("PRAGMA foreign_key_list(rack_cables)")).all()
+    await engine.dispose()
+    assert rows == [
+        ("b", "p2", None, "fiber", 1, 13.5, "2026-01-01"),
+        (None, None, "Outside", None, 0, 0, None),
+    ]
+    assert {row[3] for row in foreign_keys if row[6] == "CASCADE"} == {
+        "design_id", "from_device_id", "to_device_id",
+    }

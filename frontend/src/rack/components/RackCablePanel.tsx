@@ -210,8 +210,8 @@ function EndpointRow({ side, device, port }: { side: string; device: string; por
   return (
     <div className="flex items-baseline gap-2 min-w-0">
       <span className="w-3 shrink-0 text-[10px] text-muted-foreground">{side}</span>
-      <span className="min-w-0 break-words text-xs text-foreground">{device}</span>
-      {port && <span className="ml-auto shrink-0 font-mono text-[11px] text-primary">{port}</span>}
+      <span className="min-w-0 break-words text-xs text-foreground" title={device}>{device}</span>
+      {port && <span className="ml-auto shrink-0 font-mono text-[11px] text-primary" title={port}>{port}</span>}
     </div>
   )
 }

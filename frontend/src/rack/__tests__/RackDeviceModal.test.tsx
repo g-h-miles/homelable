@@ -521,7 +521,7 @@ describe('RackDeviceModal — editing', () => {
 
     const before = store().devices.find((d) => d.id === 'dev-pve1')!
     const cablesBefore = store().cables.filter(
-      (c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1',
+      (c) => c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1',
     )
     expect(cablesBefore.length).toBeGreaterThan(0)
 
@@ -538,7 +538,7 @@ describe('RackDeviceModal — editing', () => {
     expect(after.ports.map((p) => p.id)).toEqual(before.ports.map((p) => p.id))
     expect(
       store().cables.filter(
-        (c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1',
+        (c) => c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1',
       ),
     ).toHaveLength(cablesBefore.length)
   })
@@ -941,7 +941,7 @@ describe('RackDeviceModal — rear panel', () => {
     const rear = (id: string) => ({ deviceId: id, portId: device(id).rearPorts![0].id })
     const rearCable = store().addCable(rear('dev-pve1'), rear('dev-pve2'))!
     const frontCables = store().cables.filter(
-      (c) => c.id !== rearCable && (c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+      (c) => c.id !== rearCable && (c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1'),
     )
     expect(frontCables.length).toBeGreaterThan(0)
 

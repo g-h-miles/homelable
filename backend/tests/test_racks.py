@@ -534,7 +534,7 @@ class TestRearView:
         cables = (await self._load(client, headers, design_id))["cables"]
         assert {c["id"] for c in cables} == {"cbl-1", "cbl-rear"}
 
-    async def test_rejects_a_cable_from_a_front_port_to_a_rear_port(
+    async def test_round_trips_a_cable_from_a_front_port_to_a_rear_port(
         self, client: AsyncClient, headers
     ):
         design_id = await _design(client, headers)
@@ -545,8 +545,9 @@ class TestRearView:
             "to_device_id": "dev-nas", "to_port_id": "r2",
         }]
         res = await client.post("/api/v1/racks/save", json=state, headers=headers)
-        assert res.status_code == 422
-        assert "front port to a rear port" in res.text
+        assert res.status_code == 200, res.text
+        loaded = await self._load(client, headers, design_id)
+        assert loaded["cables"][0]["to_port_id"] == "r2"
 
     async def test_rejects_a_port_id_used_on_both_faces(self, client: AsyncClient, headers):
         design_id = await _design(client, headers)
@@ -835,7 +836,7 @@ class TestSaveAndLoad:
     async def test_rejects_an_unknown_cable_type(self, client: AsyncClient, headers):
         design_id = await _design(client, headers)
         payload = _state(design_id)
-        payload["cables"][0]["type"] = "power"
+        payload["cables"][0]["type"] = "unknown"
         res = await client.post("/api/v1/racks/save", json=payload, headers=headers)
         assert res.status_code == 422
 
@@ -1437,3 +1438,61 @@ class TestOverlappingMounts:
 
         res = await client.post("/api/v1/racks/save", json=state, headers=headers)
         assert res.status_code == 200, res.text
+
+
+class TestAvWiring:
+    async def test_loads_and_copies_an_external_cable(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][0]["rear_ports"] = [{"id": "power", "type": "iec-c14", "maxCables": 1}]
+        state["cables"] = [{
+            "id": "ac", "from_device_id": "dev-sw", "from_port_id": "power",
+            "to_external": "  Wall UPS  ",
+        }]
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 200, res.text
+        copy = await client.post(f"/api/v1/designs/{design_id}/copy", json={"name": "Copy"}, headers=headers)
+        assert copy.status_code == 201, copy.text
+        loaded = (await client.get(f"/api/v1/racks?design_id={copy.json()['id']}", headers=headers)).json()
+        cable = loaded["cables"][0]
+        assert cable["type"] == "power"
+        assert cable["color"] == "#000000"
+        assert cable["to_device_id"] is None
+        assert cable["to_port_id"] is None
+        assert cable["to_external"] == "Wall UPS"
+        source = next(d for d in loaded["devices"] if d["id"] == cable["from_device_id"])
+        assert source["rear_ports"][0]["max_cables"] == 1
+
+    async def test_enforces_capacity_for_breakouts_and_rolls_back_a_failed_save(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][0]["ports"][0].update(type="db25", label="Snake")
+        state["devices"][1]["ports"] = [{"id": f"xlr-{i}", "type": "xlr"} for i in range(8)]
+        state["cables"] = [{
+            "id": f"leg-{i}", "from_device_id": "dev-nas", "from_port_id": f"xlr-{i}",
+            "to_device_id": "dev-sw", "to_port_id": "p1",
+        } for i in range(8)]
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 200, res.text
+        loaded = (await client.get(f"/api/v1/racks?design_id={design_id}", headers=headers)).json()
+        assert {c["type"] for c in loaded["cables"]} == {"db25-breakout"}
+
+        # Changing an already-cabled port's limit must fail atomically.
+        state["devices"][0]["ports"][0]["max_cables"] = 7
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 422
+        assert "Snake accepts at most 7 cables" in res.text
+        again = (await client.get(f"/api/v1/racks?design_id={design_id}", headers=headers)).json()
+        assert loaded == again
+
+    @pytest.mark.parametrize("destination", [
+        {"to_external": "   "},
+        {"to_external": "Outside", "to_device_id": "dev-nas", "to_port_id": "p2"},
+        {"to_device_id": "dev-nas"},
+    ])
+    async def test_rejects_ambiguous_or_incomplete_destinations(self, client: AsyncClient, headers, destination):
+        design_id = await _design(client, headers)
+        state = _state(design_id, cables=[{
+            "id": "mixed", "from_device_id": "dev-sw", "from_port_id": "p1", **destination,
+        }])
+        assert (await client.post("/api/v1/racks/save", json=state, headers=headers)).status_code == 422

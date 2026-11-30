@@ -310,6 +310,55 @@ async def load_racks(
     )
 
 
+async def _validated_cable_payloads(db: AsyncSession, body: RackSaveRequest) -> list[dict[str, Any]]:
+    """Resolve connector defaults and enforce capacity before any rows are changed."""
+    ports: dict[tuple[str, str], tuple[dict[str, Any], RackDeviceSave]] = {}
+    for device in body.devices:
+        rear_ports = device.rear_ports
+        # A client that omits the rear leaves the stored rear in place.
+        if not device.sends_rear:
+            mount = await _owned(db, RackDevice, device.id, body.design_id)
+            entry = await db.get(InventoryDevice, device.device_id) if device.device_id else None
+            if entry and entry.rack_rear_ports is not None:
+                rear_ports = entry.rack_rear_ports
+            elif mount:
+                rear_ports = mount.rear_ports or []
+        for port in [*device.ports, *rear_ports]:
+            if isinstance(port, dict) and port.get("id"):
+                ports[(device.id, str(port["id"]))] = (port, device)
+
+    cable_counts: dict[tuple[str, str], int] = {}
+    payloads = []
+    for cable_data in body.cables:
+        source = (cable_data.from_device_id, cable_data.from_port_id)
+        target = (cable_data.to_device_id, cable_data.to_port_id)
+        if cable_data.to_external and source not in ports:
+            raise HTTPException(422, f"Cable {cable_data.id} references an unknown source port")
+        types = []
+        for endpoint in (source, target):
+            mount_id, port_id = endpoint
+            ref = (mount_id, port_id) if mount_id is not None and port_id is not None else None
+            if ref is None or ref not in ports:
+                # Older drawings may name port ids removed from the inventory.
+                types.append(None)
+                continue
+            port, mount = ports[ref]
+            types.append(port.get("type"))
+            limit = port_cable_limit(port, mount.faceplate_id)
+            cable_counts[ref] = cable_counts.get(ref, 0) + 1
+            if cable_counts[ref] > limit:
+                raise HTTPException(
+                    422, f"{mount.label} port {port.get('label') or port_id} accepts at most {limit} cables",
+                )
+        payload = cable_data.model_dump()
+        cable_type = cable_data.type or default_cable_type(*types)
+        payload["type"] = cable_type
+        payload["color"] = cable_data.color or CABLE_COLORS[cable_type]
+        payload["design_id"] = body.design_id
+        payloads.append(payload)
+    return payloads
+
+
 @router.post("/save")
 async def save_racks(
     body: RackSaveRequest,
@@ -332,6 +381,8 @@ async def save_racks(
             cable.to_device_id is not None and cable.to_device_id not in device_ids
         ):
             raise HTTPException(400, f"Cable {cable.id} references a device outside this payload")
+
+    cable_payloads = await _validated_cable_payloads(db, body) if body.cables else []
 
     # Prune first (cables, then devices, then racks) so freed rows never collide
     # with an upsert that reuses their geometry.
@@ -363,7 +414,6 @@ async def save_racks(
             db.add(Rack(**payload))
     await db.flush()  # racks must exist before devices point at them
 
-    ports: dict[tuple[str, str], tuple[dict[str, Any], RackDeviceSave]] = {}
     for device_data in body.devices:
         payload = device_data.model_dump()
         payload["design_id"] = body.design_id
@@ -385,7 +435,6 @@ async def save_racks(
         # Write-through: the device's front panel belongs to the inventory row,
         # not to this mount, so every rack showing the same device picks the
         # change up on its next load. Accessories have no row and keep theirs.
-        rear_ports = device_data.rear_ports if device_data.sends_rear else (db_device and db_device.rear_ports)
         if device_data.device_id:
             entry = await db.get(InventoryDevice, device_data.device_id)
             if entry is not None:
@@ -400,8 +449,6 @@ async def save_racks(
                     entry.rack_rear_ports = [
                         p for p in device_data.rear_ports if isinstance(p, dict)
                     ]
-                elif entry.rack_rear_ports is not None:
-                    rear_ports = entry.rack_rear_ports
                 # Size, unlike the plate, is not written back blind. The load
                 # overlays it only where it still fits this rack, so a mount can
                 # legitimately hold less than the row does — and saving that back
@@ -411,39 +458,10 @@ async def save_racks(
                     entry.rack_u_height = device_data.u_height
                 if was is None or device_data.col_span != was[1]:
                     entry.rack_col_span = device_data.col_span
-        for port in [*device_data.ports, *(rear_ports or [])]:
-            if isinstance(port, dict) and port.get("id"):
-                ports[(device_data.id, str(port["id"]))] = (port, device_data)
     await db.flush()  # devices must exist before cables point at them
 
-    cable_counts: dict[tuple[str, str], int] = {}
-    for cable_data in body.cables:
-        source = (cable_data.from_device_id, cable_data.from_port_id)
-        target = (cable_data.to_device_id, cable_data.to_port_id)
-        if cable_data.to_external and source not in ports:
-            raise HTTPException(422, f"Cable {cable_data.id} references an unknown source port")
-        types = []
-        for endpoint in (source, target):
-            mount_id, port_id = endpoint
-            ref = (mount_id, port_id) if mount_id is not None and port_id is not None else None
-            if ref is None or ref not in ports:
-                # Older drawings may name port ids removed from the inventory.
-                types.append(None)
-                continue
-            port, mount = ports[ref]
-            types.append(port.get("type"))
-            limit = port_cable_limit(port, mount.faceplate_id)
-            cable_counts[ref] = cable_counts.get(ref, 0) + 1
-            if cable_counts[ref] > limit:
-                raise HTTPException(
-                    422, f"{mount.label} port {port.get('label') or port_id} accepts at most {limit} cables",
-                )
-        payload = cable_data.model_dump()
-        cable_type = cable_data.type or default_cable_type(*types)
-        payload["type"] = cable_type
-        payload["color"] = cable_data.color or CABLE_COLORS[cable_type]
-        payload["design_id"] = body.design_id
-        db_cable = await _owned(db, RackCable, cable_data.id, body.design_id)
+    for payload in cable_payloads:
+        db_cable = await _owned(db, RackCable, payload["id"], body.design_id)
         if db_cable:
             for field, value in payload.items():
                 setattr(db_cable, field, value)

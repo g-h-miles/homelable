@@ -357,12 +357,12 @@ describe('mounting', () => {
 
   it('drops the cables of an unmounted device', () => {
     const had = store().cables.some(
-      (c) => c.from.deviceId === 'dev-nas' || c.to.deviceId === 'dev-nas',
+      (c) => c.from.deviceId === 'dev-nas' || c.to?.deviceId === 'dev-nas',
     )
     expect(had).toBe(true)
     store().unmountDevice('dev-nas')
     expect(
-      store().cables.some((c) => c.from.deviceId === 'dev-nas' || c.to.deviceId === 'dev-nas'),
+      store().cables.some((c) => c.from.deviceId === 'dev-nas' || c.to?.deviceId === 'dev-nas'),
     ).toBe(false)
   })
 })
@@ -607,7 +607,7 @@ describe('cables', () => {
     const used = new Set(
       store().cables.flatMap((c) => [
         `${c.from.deviceId}:${c.from.portId}`,
-        `${c.to.deviceId}:${c.to.portId}`,
+        `${c.to?.deviceId}:${c.to?.portId}`,
       ]),
     )
     const pick = (deviceId: string) => {
@@ -629,7 +629,7 @@ describe('cables', () => {
     const sw = store().devices.find((d) => d.id === 'dev-sw24')!
     const nas = store().devices.find((d) => d.id === 'dev-nas')!
     const freeOf = (deviceId: string, type: string) => {
-      const patched = new Set(store().cables.flatMap((c) => [c.from.portId, c.to.portId]))
+      const patched = new Set(store().cables.flatMap((c) => [c.from.portId, c.to?.portId]))
       const device = store().devices.find((d) => d.id === deviceId)!
       return device.ports.find((p) => p.type === type && !patched.has(p.id))!
     }
@@ -946,7 +946,7 @@ describe('cables', () => {
     const used = new Set(
       store().cables.flatMap((c) => [
         `${c.from.deviceId}:${c.from.portId}`,
-        `${c.to.deviceId}:${c.to.portId}`,
+        `${c.to?.deviceId}:${c.to?.portId}`,
       ]),
     )
     // Devices that carry both kinds of free port, so the first free one is copper
@@ -956,7 +956,7 @@ describe('cables', () => {
       return d.nodeId && free.some((p) => p.type === 'rj45') && free.some((p) => p.type !== 'rj45')
     })
     const patched = new Set(
-      store().cables.map((c) => [c.from.deviceId, c.to.deviceId].sort().join('|')),
+      store().cables.map((c) => [c.from.deviceId, c.to?.deviceId].sort().join('|')),
     )
     const pair = mixed.flatMap((x, i) =>
       mixed.slice(i + 1).map((y) => [x, y] as const),
@@ -971,7 +971,7 @@ describe('cables', () => {
     const portOf = (deviceId: string, portId: string) =>
       store().devices.find((d) => d.id === deviceId)!.ports.find((p) => p.id === portId)!
     expect(portOf(cable.from.deviceId, cable.from.portId).type).not.toBe('rj45')
-    expect(portOf(cable.to.deviceId, cable.to.portId).type).not.toBe('rj45')
+    expect(portOf(cable.to!.deviceId, cable.to!.portId).type).not.toBe('rj45')
   })
 
   it('skips hints whose devices are not racked', () => {
@@ -1091,7 +1091,7 @@ describe('rear view', () => {
   const frontRef = (id: string, index = 0) => ({ deviceId: id, portId: device(id).ports[index].id })
   /** A front port of `id` nothing is plugged into yet. */
   const freeFrontRef = (id: string) => {
-    const used = new Set(store().cables.flatMap((c) => [c.from.portId, c.to.portId]))
+    const used = new Set(store().cables.flatMap((c) => [c.from.portId, c.to?.portId]))
     return { deviceId: id, portId: device(id).ports.find((p) => !used.has(p.id))!.id }
   }
 
@@ -1103,7 +1103,7 @@ describe('rear view', () => {
     expect(store().hasUnsavedChanges).toBe(false)
   })
 
-  it('drops a half-drawn patch and the cable selection when the face changes', () => {
+  it('keeps a clicked port armed and clears the cable selection when the face changes', () => {
     store().toggleCableMode()
     store().selectCable(store().cables[0].id)
     const a = freeFrontRef('dev-fw')
@@ -1111,7 +1111,7 @@ describe('rear view', () => {
     expect(store().cableDraft).not.toBeNull()
 
     store().setFace('rear')
-    expect(store().cableDraft).toBeNull()
+    expect(store().cableDraft).toEqual(a)
     expect(store().cableDrag).toBeNull()
     expect(store().selectedCableId).toBeNull()
   })
@@ -1128,29 +1128,33 @@ describe('rear view', () => {
     )
   })
 
-  it('refuses a cable from a front port to a rear port', () => {
-    const before = store().cables.length
-    const front = freeFrontRef('dev-fw')
-    expect(patchRefusal(store().devices, store().cables, front, rearRef('dev-pve1'))).toBe('cross-face')
-    expect(store().addCable(front, rearRef('dev-pve1'))).toBeNull()
-    expect(store().cables).toHaveLength(before)
-  })
-
-  it('reports a cross-face release, so the UI can say why nothing appeared', () => {
+  it('patches a front port to a rear port after switching faces', () => {
     store().toggleCableMode()
     const front = freeFrontRef('dev-fw')
+    const rear = rearRef('dev-pve1')
     store().startCableDrag(front.deviceId, front.portId)
-    store().moveCableDrag({ x: 10, y: 10 })
-    expect(store().endCableDrag(rearRef('dev-pve1'))).toBe('cross-face')
-    // And the click-then-click flow reports it on the second press.
-    store().startCableDrag(front.deviceId, front.portId)
-    expect(store().startCableDrag('dev-pve1', rearRef('dev-pve1').portId)).toBe('cross-face')
+    store().endCableDrag()
+    store().setFace('rear')
+    expect(store().startCableDrag(rear.deviceId, rear.portId)).toBe('patched')
+    expect(store().cables.at(-1)).toMatchObject({ from: front, to: rear })
+  })
+
+  it('counts off-rack runs against the breakout limit and removes them with the port', () => {
+    const ref = rearRef('dev-pve1')
+    store().updatePort(ref.deviceId, ref.portId, { type: 'db25' })
+    for (let i = 1; i <= 8; i++) {
+      expect(store().addCable(ref, `Room ${i}`)).toBeTruthy()
+    }
+    expect(store().addCable(ref, 'Ninth room')).toBeNull()
+    expect(store().cables.at(-1)).toMatchObject({ to: null, toExternal: 'Room 8', type: 'db25-breakout' })
+    store().removePort(ref.deviceId, ref.portId)
+    expect(store().cables.some((c) => c.toExternal)).toBe(false)
   })
 
   it('replaces the rear ports without touching the front ones or their cables', () => {
     store().addCable(rearRef('dev-pve1'), rearRef('dev-pve2'))
     const frontPorts = device('dev-pve1').ports
-    const frontCables = store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1').length
+    const frontCables = store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1').length
 
     store().setPorts('dev-pve1', [{ label: 'ipmi', type: 'rj45', x: 0.5, y: 0.5 }], 'rear')
 
@@ -1158,7 +1162,7 @@ describe('rear view', () => {
     expect(device('dev-pve1').ports).toEqual(frontPorts)
     // Only the rear cable lost its endpoint.
     expect(
-      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1'),
     ).toHaveLength(frontCables - 1)
   })
 
@@ -1182,7 +1186,7 @@ describe('rear view', () => {
     expect(store().cables.some((c) => c.id === rearCable)).toBe(true)
     // The front patches did lose their ports.
     expect(
-      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to?.deviceId === 'dev-pve1'),
     ).toHaveLength(1)
   })
 
@@ -1252,7 +1256,7 @@ describe('rear view', () => {
     const created = store().importCablesFromNetwork(demoNetworkLinks())
     expect(created).toBeGreaterThan(0)
     const rearIds = new Set(store().devices.flatMap((d) => (d.rearPorts ?? []).map((p) => p.id)))
-    expect(store().cables.some((c) => rearIds.has(c.from.portId) || rearIds.has(c.to.portId))).toBe(false)
+    expect(store().cables.some((c) => rearIds.has(c.from.portId) || (c.to && rearIds.has(c.to.portId)))).toBe(false)
     expect(frontRef('dev-pve1').portId).toBeTruthy()
   })
 })

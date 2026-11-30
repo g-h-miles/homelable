@@ -977,11 +977,12 @@ export const useRackStore = create<RackState>((set, get) => {
             ...(c.to ? [`${c.to.deviceId}:${c.to.portId}`] : []),
           ]),
         )
-        // Prefer a port the cable could actually be plugged into: a fibre link
-        // landing on two RJ45 jacks draws an amber run across copper ports. Any
-        // free port still beats no patch at all when the plate has none.
+        // Prefer the matching network connector, with a fallback to another
+        // free data port. Import never connects a signal or power socket.
         const freePort = (device: typeof a) => {
-          const free = device.ports.filter((p) => !usedPorts.has(`${device.id}:${p.id}`))
+          const free = device.ports.filter((p) =>
+            ['rj45', 'sfp', 'sfp+'].includes(p.type) && !usedPorts.has(`${device.id}:${p.id}`),
+          )
           return free.find((p) => PORT_CABLE_TYPE[p.type] === hint.type) ?? free[0]
         }
         const pa = freePort(a)

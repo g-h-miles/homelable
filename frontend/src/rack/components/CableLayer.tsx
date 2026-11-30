@@ -8,45 +8,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { ViewportPortal, useReactFlow } from '@xyflow/react'
 import { visibleCables } from '../cableVisibility'
-import { cablesOnFace, describeCablePort, facePorts } from '../faces'
-import { portPosition, rackWidth } from '../layout'
+import {
+  ANNOTATION_FONT, ANNOTATION_LINE, cableGeometry, layoutCableRuns, resolveCablePort,
+} from '../cableLayout'
 import { CABLE_DASH } from '../rackDefaults'
 import { useRackPalette, type RackPalette } from '../rackTheme'
 import { useRackStore } from '../store'
-import type { Cable, Port, Rack, RackDevice } from '@/types'
-
-interface Resolved {
-  cable: Cable
-  from: { x: number; y: number }
-  to: { x: number; y: number }
-  stub?: { text: string; direction: -1 | 1 }
-  lane: number
-}
-
-/** Slack loop: cables bulge out sideways, more so over long vertical runs. */
-function bulgeFor(a: { x: number; y: number }, b: { x: number; y: number }): number {
-  return Math.min(90, 18 + Math.abs(b.y - a.y) * 0.45)
-}
-
-function cablePath(a: { x: number; y: number }, b: { x: number; y: number }, lane = 0): string {
-  const bulge = bulgeFor(a, b) + lane
-  return `M ${a.x} ${a.y} C ${a.x + bulge} ${a.y + bulge * 0.4}, ${b.x + bulge} ${b.y + bulge * 0.4}, ${b.x} ${b.y}`
-}
-
-/**
- * Midpoint of the same cubic, evaluated at t = 0.5 — where the annotations
- * hang. Solved analytically rather than with `getPointAtLength`, which needs a
- * mounted path element and would not work under jsdom.
- */
-function cableMidpoint(a: { x: number; y: number }, b: { x: number; y: number }, lane: number) {
-  const bulge = bulgeFor(a, b) + lane
-  const c1 = { x: a.x + bulge, y: a.y + bulge * 0.4 }
-  const c2 = { x: b.x + bulge, y: b.y + bulge * 0.4 }
-  return {
-    x: (a.x + 3 * c1.x + 3 * c2.x + b.x) / 8,
-    y: (a.y + 3 * c1.y + 3 * c2.y + b.y) / 8,
-  }
-}
+import type { Cable } from '@/types'
 
 /** Lines a cable prints on the canvas: its label, then its visible properties. */
 function annotationLines(cable: Cable): string[] {
@@ -171,65 +139,9 @@ export function CableLayer() {
   // what decides; this only skips the work when there is nothing to draw.
   if (visibility === 'hidden' && !cableMode && !selectedCableId) return null
 
-  const rackById = new Map<string, Rack>(racks.map((r) => [r.id, r]))
-  const deviceById = new Map<string, RackDevice>(devices.map((d) => [d.id, d]))
-
-  // Also what dims the runs that are on screen but not the focused device's.
   const focus = hoveredDeviceId ?? selectedDeviceId
-
-  const resolve = (deviceId: string, portId: string) => {
-    const device = deviceById.get(deviceId)
-    const rack = device && rackById.get(device.rackId)
-    // Only the face on screen: a port on the other one has no socket to end on.
-    const port: Port | undefined = device && facePorts(device, face).find((p) => p.id === portId)
-    if (!device || !rack || !port) return null
-    return portPosition(rack, device, port, face)
-  }
-
-  const visible: Resolved[] = []
-  const lanes = new Map<string, number>()
-  const stubGroups = new Map<string, Resolved[]>()
-  // Lay out all runs first so filtering on hover never shifts an endpoint.
-  for (const cable of cablesOnFace(cables, devices, face)) {
-    const from = resolve(cable.from.deviceId, cable.from.portId)
-    const to = cable.to && resolve(cable.to.deviceId, cable.to.portId)
-    if (from && to && cable.to) {
-      const keys = [cable.from, cable.to].map((ref) => JSON.stringify([ref.deviceId, ref.portId]))
-      const lane = Math.max(...keys.map((key) => lanes.get(key) ?? 0))
-      keys.forEach((key) => lanes.set(key, lane + 1))
-      visible.push({ cable, from, to, lane: lane * 9 })
-      continue
-    }
-
-    const local = from ?? to
-    if (!local) continue
-    const other = from ? cable.to : cable.from
-    const remote = other && describeCablePort(devices, other)
-    const rack = rackById.get(deviceById.get(from ? cable.from.deviceId : cable.to!.deviceId)!.rackId)!
-    const label = cable.toExternal ?? (remote?.face && `→ ${remote.face} · ${remote.device} · ${remote.port}`)
-    if (!label) continue
-    const width = rackWidth(rack)
-    const direction = local.x - rack.position.x < width / 2 ? -1 : 1
-    const endX = rack.position.x + (direction === 1 ? width + 12 : -12)
-    const run: Resolved = {
-      cable, from: local, to: { x: endX, y: local.y }, lane: 0,
-      stub: { text: label, direction },
-    }
-    const key = `${rack.id}:${direction}`
-    const group = stubGroups.get(key) ?? []
-    group.push(run)
-    stubGroups.set(key, group)
-    visible.push(run)
-  }
-  for (const group of stubGroups.values()) {
-    group.sort((a, b) => a.from.y - b.from.y)
-    let lastY = -Infinity
-    for (const run of group) {
-      run.to.y = Math.max(run.to.y, lastY + 15)
-      lastY = run.to.y
-    }
-  }
-  const shown = new Set(visibleCables(visible.map((run) => run.cable), {
+  const runs = layoutCableRuns(racks, devices, cables, face)
+  const shown = new Set(visibleCables(runs.map(({ cable }) => cable), {
     visibility, cableMode, focusDeviceId: focus, selectedCableId,
   }).map((cable) => cable.id))
 
@@ -238,7 +150,9 @@ export function CableLayer() {
   const patching = cableDraft !== null
 
   // Rubber band: the patch being dragged out of its source port.
-  const dragFrom = cableDraft && resolve(cableDraft.deviceId, cableDraft.portId)
+  const dragFrom = cableDraft && resolveCablePort(
+    racks, devices.find((d) => d.id === cableDraft.deviceId), cableDraft.portId, face,
+  )
   const dragTo = cableDrag?.pointer ?? null
   const draftLine = dragFrom && dragTo ? { from: dragFrom, to: dragTo } : null
 
@@ -258,13 +172,12 @@ export function CableLayer() {
           zIndex: 5,
         }}
       >
-        {visible.filter(({ cable }) => shown.has(cable.id)).map(({ cable, from, to, lane, stub }) => {
+        {runs.filter(({ cable }) => shown.has(cable.id)).map((run) => {
+          const { cable, from, to, stub } = run
           const selected = cable.id === selectedCableId
           const dimmed =
             !selected && focus != null && cable.from.deviceId !== focus && cable.to?.deviceId !== focus
-          const d = stub
-            ? `M ${from.x} ${from.y} C ${to.x - stub.direction * 30} ${from.y}, ${to.x - stub.direction * 10} ${to.y}, ${to.x} ${to.y}`
-            : cablePath(from, to, lane)
+          const { path: d, mid } = cableGeometry(run)
           const color = selected ? palette.accent : cable.color
           const lines = annotationLines(cable)
           // The selected cable keeps its plate whatever the toggle says — its
@@ -273,9 +186,6 @@ export function CableLayer() {
           const showPlate =
             lines.length > 0 &&
             (selected || labelDrag.draggingId === cable.id || (labelsVisible && !dimmed))
-          const mid = stub
-            ? { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
-            : cableMidpoint(from, to, lane)
           const offset = labelDrag.offsetOf(cable)
           return (
             <g key={cable.id} opacity={dimmed ? 0.28 : 1}>
@@ -340,7 +250,9 @@ export function CableLayer() {
               <circle cx={to.x} cy={to.y} r={selected ? 3.2 : 2.2} fill={selected ? palette.accent : cable.color} />
               {stub && (
                 <CableAnnotation
-                  lines={[stub.text]}
+                  lines={stub.lines}
+                  tooltip={stub.text}
+                  width={stub.width}
                   at={to}
                   align={stub.direction === -1 ? 'right' : 'left'}
                   color={cable.type === 'power' && !selected ? '#9ca3af' : color}
@@ -392,7 +304,7 @@ export function CableLayer() {
         {draftLine && (
           <g data-testid="cable-draft" style={{ pointerEvents: 'none' }}>
             <path
-              d={cablePath(draftLine.from, draftLine.to)}
+              d={cableGeometry({ ...draftLine, bundled: false, lane: 0 }).path}
               fill="none"
               stroke={palette.accent}
               strokeWidth={2}
@@ -415,9 +327,6 @@ export function CableLayer() {
   )
 }
 
-const ANNOTATION_FONT = 7
-const ANNOTATION_LINE = 9
-
 /**
  * The label and visible properties of one cable, printed on a plate at the
  * midpoint of its run.
@@ -426,8 +335,10 @@ const ANNOTATION_LINE = 9
  * with the racks. The plate is sized from the character count — SVG has no text
  * metrics before layout, and measuring in the DOM would cost a reflow per cable.
  */
-function CableAnnotation({ lines, at, align = 'center', color, palette, interactive, onPointerDown, onClick }: {
+function CableAnnotation({ lines, at, align = 'center', color, palette, interactive, onPointerDown, onClick, tooltip, width: fixedWidth }: {
   lines: string[]
+  tooltip?: string
+  width?: number
   at: { x: number; y: number }
   align?: 'center' | 'left' | 'right'
   color: string
@@ -438,7 +349,7 @@ function CableAnnotation({ lines, at, align = 'center', color, palette, interact
   onClick: (e: React.MouseEvent) => void
 }) {
   const longest = lines.reduce((max, line) => Math.max(max, line.length), 0)
-  const width = Math.max(24, longest * ANNOTATION_FONT * 0.56 + 8)
+  const width = fixedWidth ?? Math.max(24, longest * ANNOTATION_FONT * 0.56 + 8)
   const height = lines.length * ANNOTATION_LINE + 4
   const x = at.x - (align === 'center' ? width / 2 : align === 'right' ? width : 0)
   const y = at.y - height / 2
@@ -446,7 +357,6 @@ function CableAnnotation({ lines, at, align = 'center', color, palette, interact
   return (
     <g
       data-testid={align === 'center' ? 'cable-annotation' : 'cable-destination'}
-      data-align={align}
       // `nodrag nopan`: React Flow's own opt-out, so the press moves the plate
       // instead of panning the canvas underneath.
       className="nodrag nopan"
@@ -454,7 +364,7 @@ function CableAnnotation({ lines, at, align = 'center', color, palette, interact
       onPointerDown={interactive ? onPointerDown : undefined}
       onClick={interactive ? onClick : undefined}
     >
-      {interactive && <title>{onPointerDown ? 'Drag to move this label, click to select its cable' : lines[0]}</title>}
+      {interactive && <title>{onPointerDown ? 'Drag to move this label, click to select its cable' : tooltip}</title>}
       <rect
         x={x}
         y={y}

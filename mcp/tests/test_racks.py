@@ -570,11 +570,11 @@ async def test_get_rack_returns_mounts_with_their_ports_and_cables(fake):
     mounts = result["racks"][0]["devices"]
     assert [m["id"] for m in mounts] == ["m1", "m2"]
     assert mounts[0]["ports"] == [
-        {"id": "p1", "label": "eth1", "type": "rj45"},
-        {"id": "p2", "label": "eth2", "type": "rj45"},
+        {"id": "p1", "label": "eth1", "type": "rj45", "max_cables": 1},
+        {"id": "p2", "label": "eth2", "type": "rj45", "max_cables": 1},
     ]
     cable = result["cables"][0]
-    assert cable["from"] == {"mount_id": "m1", "device": "Mount", "port_id": "p1", "port": "eth1"}
+    assert cable["from"] == {"mount_id": "m1", "device": "Mount", "port_id": "p1", "port": "eth1", "face": "front"}
 
 
 @pytest.mark.anyio
@@ -781,15 +781,16 @@ async def test_patch_cable_by_id_needs_no_face(fake):
 
 
 @pytest.mark.anyio
-async def test_patch_cable_refuses_a_front_port_to_a_rear_port(fake):
+async def test_patch_cable_across_faces_by_label(fake):
     _use(fake, devices=[rear_mount("m1"), rear_mount("m2", u_start=2)])
-    with pytest.raises(ValueError, match="cannot run from a front port to a rear port"):
-        await dispatch_rack("patch_cable", {
-            "design_id": DESIGN,
-            "from_mount_id": "m1", "from_port": "eth1",
-            "to_mount_id": "m2", "to_port": "m2-r1",
-        })
-    assert fake.saved == []
+    result = await dispatch_rack("patch_cable", {
+        "design_id": DESIGN,
+        "from_mount_id": "m1", "from_port": "eth1",
+        "to_mount_id": "m2", "to_port": "eth1", "to_face": "rear",
+    })
+    assert result["face"] == "front"
+    assert result["to_face"] == "rear"
+    assert fake.payload["cables"][0]["to_port_id"] == "m2-r1"
 
 
 @pytest.mark.anyio
@@ -889,3 +890,57 @@ async def test_rack_tools_are_reachable_from_the_main_dispatch(fake):
     assert await _dispatch("list_racks", {"design_id": DESIGN}) == await dispatch_rack(
         "list_racks", {"design_id": DESIGN}
     )
+
+
+@pytest.mark.anyio
+async def test_off_rack_mcp_schedule_and_update(fake):
+    source = api_mount("m1", rear_ports=[{"id": "sp", "label": "Front L", "type": "speaker"}])
+    _use(fake, devices=[source])
+    result = await dispatch_rack("patch_cable", {
+        "design_id": DESIGN, "from_mount_id": "m1", "from_port": "Front L", "face": "rear",
+        "to_external": "  Living room  ", "label": "L", "label_visible": True,
+        "properties": [{"key": "Gauge", "value": "14 AWG"}],
+    })
+    cable = fake.payload["cables"][0]
+    assert result["type"] == "speaker"
+    assert cable["to_device_id"] is None and cable["to_port_id"] is None
+    assert cable["to_external"] == "Living room"
+    _use(fake, cables=[cable])
+    rows = await dispatch_rack("list_cables", {"design_id": DESIGN})
+    assert rows[0]["from"]["face"] == "rear"
+    assert rows[0]["to"] == {"external": "Living room"}
+    assert rows[0]["label_visible"] is True
+    assert rows[0]["properties"] == [{"key": "Gauge", "value": "14 AWG"}]
+
+    updated = await dispatch_rack("update_cable", {
+        "design_id": DESIGN, "cable_id": cable["id"], "type": "analog",
+        "color": "#123456", "label": None, "label_visible": False, "properties": [],
+    })
+    assert updated["type"] == "analog" and updated["color"] == "#123456"
+    assert updated["label"] is None and updated["label_visible"] is False
+    assert updated["properties"] == [] and updated["to"] == rows[0]["to"]
+
+
+@pytest.mark.anyio
+async def test_reseeds_av_ports_with_overridden_capacity(fake):
+    _use(fake, devices=[rear_mount("m1")])
+    await dispatch_rack("set_device_faceplate", {
+        "design_id": DESIGN, "mount_id": "m1", "face": "rear", "faceplate_id": "rear-blank",
+        "ports": [{"label": "Snake", "type": "db25", "x": 0.3, "y": 0.5, "max_cables": 2}],
+    })
+    mount = fake.payload["devices"][0]
+    source = mount["rear_ports"][0]
+    assert source["type"] == "db25" and source["max_cables"] == 2
+    _use(fake, devices=[mount, api_mount("m2", u_start=2, ports=[
+        {"id": "xlr", "label": "Input", "type": "xlr"},
+    ])])
+    args = {"design_id": DESIGN, "from_mount_id": "m2", "from_port": "Input",
+            "to_mount_id": "m1", "to_port": source["id"]}
+    assert (await dispatch_rack("patch_cable", args))["type"] == "db25-breakout"
+    first = fake.payload["cables"][0]
+    _use(fake, cables=[first])
+    off = {"design_id": DESIGN, "from_mount_id": "m1", "from_port": source["id"], "to_external": "Room"}
+    await dispatch_rack("patch_cable", off)
+    _use(fake, cables=fake.payload["cables"])
+    with pytest.raises(ValueError, match="limit.*2 cables"):
+        await dispatch_rack("patch_cable", off)

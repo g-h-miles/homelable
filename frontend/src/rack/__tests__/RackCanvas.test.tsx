@@ -8,10 +8,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { RackCanvas } from '../components/RackCanvas'
 import { useRackStore } from '../store'
-import { demoRacks } from '../demoData'
+import { demoDevices, demoRacks } from '../demoData'
 
 const fitted = { x: -120, y: -340, zoom: 0.75 }
 const fitView = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
+const fitBounds = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
 const getViewport = vi.hoisted(() => vi.fn())
 
 vi.mock('@xyflow/react', async () => {
@@ -24,10 +25,12 @@ vi.mock('@xyflow/react', async () => {
       React.createElement('div', { 'data-testid': 'rack-flow-provider' }, children),
     Background: () => null,
     BackgroundVariant: { Dots: 'dots' },
+    ControlButton: () => null,
     Controls: () => null,
     ViewportPortal: () => null,
     useReactFlow: () => ({
       fitView,
+      fitBounds,
       getViewport,
       screenToFlowPosition: (p: { x: number; y: number }) => p,
     }),
@@ -36,6 +39,7 @@ vi.mock('@xyflow/react', async () => {
 
 beforeEach(() => {
   fitView.mockClear()
+  fitBounds.mockClear()
   getViewport.mockReset().mockReturnValue(fitted)
   useRackStore.getState().reset()
 })
@@ -202,6 +206,25 @@ describe('RackCanvas fit on load', () => {
     render(<RackCanvas />)
     await waitFor(() => expect(fitView).toHaveBeenCalledTimes(1))
     expect(fitView).toHaveBeenCalledWith({ padding: 0.12 })
+  })
+
+  it('reserves space for destination tags, including on the unseen face', async () => {
+    const racks = demoRacks()
+    const device = demoDevices()[0]
+    const rack = racks.find((rack) => rack.id === device.rackId)!
+    const port = { id: 'out', label: 'Out', type: 'speaker' as const, x: 0, y: 0.5 }
+    useRackStore.setState({
+      designId: 'd1', loading: false, racks: [rack], face: 'front',
+      devices: [{ ...device, rearPorts: [port] }],
+      cables: [{
+        id: 'off-rack', type: 'speaker', color: '#fb7185',
+        from: { deviceId: device.id, portId: port.id }, to: null, toExternal: 'Living room',
+      }],
+    })
+    render(<RackCanvas />)
+    await waitFor(() => expect(fitBounds).toHaveBeenCalledTimes(1))
+    expect(fitBounds.mock.calls[0][0].x).toBeLessThan(rack.position.x)
+    expect(fitView).not.toHaveBeenCalled()
   })
 
   it('keeps where the fit landed as the viewport a save sends', async () => {

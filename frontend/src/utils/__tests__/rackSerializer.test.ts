@@ -103,7 +103,7 @@ describe('API → domain', () => {
   it('drops ports that are not usable and defaults unknown port types', () => {
     const device = toRackDevice({
       ...apiDevice,
-      ports: [null, { label: 'no id' }, { id: 'p9', type: 'usb', x: 0.1, y: 0.2 }],
+      ports: [null, { label: 'no id' }, { id: 'p9', type: 'unknown', x: 0.1, y: 0.2 }],
     })
     expect(device.ports).toHaveLength(1)
     expect(device.ports[0]).toMatchObject({ id: 'p9', label: 'p9', type: 'rj45' })
@@ -502,5 +502,31 @@ describe('buildSavePayload', () => {
     expect(payload.devices.map((d) => d.id)).toEqual(['dev1'])
     // The backend rejects dangling cables, so they must not reach it.
     expect(payload.cables).toEqual([])
+  })
+})
+
+it('round-trips off-rack destinations and connector capacity on either face', () => {
+  const device = toRackDevice({
+    ...apiDevice,
+    ports: [{ id: 'a', type: 'db25', max_cables: 12 }],
+    rear_ports: [{ id: 'b', type: 'phoenix', max_cables: 3 }],
+  })
+  expect(device.ports[0]).toMatchObject({ type: 'db25', maxCables: 12 })
+  expect(device.rearPorts?.[0]).toMatchObject({ type: 'phoenix', maxCables: 3 })
+  expect(fromRackDevice(device)).toMatchObject({
+    ports: [{ id: 'a', max_cables: 12 }],
+    rear_ports: [{ id: 'b', max_cables: 3 }],
+  })
+
+  const cable = toCable({
+    id: 'off-rack', design_id: 'd1',
+    from_device_id: device.id, from_port_id: 'b',
+    to_device_id: null, to_port_id: null,
+    to_external: 'Patio',
+    type: 'speaker', color: '', label: null, label_visible: false, properties: [],
+  })
+  expect(cable).toMatchObject({ type: 'speaker', to: null, toExternal: 'Patio', color: '#fb7185' })
+  expect(fromCable(cable)).toMatchObject({
+    to_device_id: null, to_port_id: null, to_external: 'Patio', type: 'speaker',
   })
 })

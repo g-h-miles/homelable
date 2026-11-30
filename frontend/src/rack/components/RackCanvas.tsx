@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
   ReactFlow,
   ReactFlowProvider,
@@ -18,8 +19,9 @@ import {
   type NodeChange,
   type Viewport,
 } from '@xyflow/react'
-import { Plus } from 'lucide-react'
+import { Maximize, Plus } from 'lucide-react'
 import { isTypingTarget } from '@/utils/keyboard'
+import { taggedRackBounds } from '../cableLayout'
 import { rackHeight, rackWidth } from '../layout'
 import { useRackStore } from '../store'
 import { useRackPalette } from '../rackTheme'
@@ -52,11 +54,17 @@ function RackCanvasInner() {
   const cancelCableDraft = useRackStore((s) => s.cancelCableDraft)
 
   const palette = useRackPalette()
-  const { fitView, getViewport, screenToFlowPosition } = useReactFlow()
+  const { fitView, fitBounds, getViewport, screenToFlowPosition } = useReactFlow()
 
   // Mounts set to "check device" read their LED from the inventory's
   // `node_status`, which only a refetch moves.
   useAutoStatusRefresh()
+
+  const fitRack = useCallback(() => {
+    const { racks, devices, cables } = useRackStore.getState()
+    const bounds = taggedRackBounds(racks, devices, cables)
+    return bounds ? fitBounds(bounds, { padding: 0.12 }) : fitView({ padding: 0.12 })
+  }, [fitBounds, fitView])
 
   // Fit the racks into view once per load, like the logical canvas does
   // (#619) — not on every edit, and never over a pan/zoom the user made since.
@@ -83,7 +91,7 @@ function RackCanvasInner() {
     let fired = false
     const frame = requestAnimationFrame(() => {
       fired = true
-      void fitView({ padding: 0.12 }).then(() => {
+      void fitRack().then(() => {
         // Where the fit landed is the viewport a save keeps.
         setViewport(getViewport())
       })
@@ -94,7 +102,7 @@ function RackCanvasInner() {
       // change) has not happened: let the next pass do it.
       if (!fired) fittedFor.current = null
     }
-  }, [designId, loading, hasRacks, fitView, getViewport, setViewport])
+  }, [designId, loading, hasRacks, fitRack, getViewport, setViewport])
 
   // A patch dragged out of a port follows the pointer until it is released.
   // Both listeners are on the window: the drop target is often a port on
@@ -184,7 +192,11 @@ function RackCanvasInner() {
       style={{ background: palette.canvas }}
     >
       <Background variant={BackgroundVariant.Dots} gap={24} size={1} color={palette.dot} />
-      <Controls />
+      <Controls showFitView={false}>
+        <ControlButton title="Fit view" aria-label="Fit view" onClick={() => void fitRack()}>
+          <Maximize size={12} />
+        </ControlButton>
+      </Controls>
       <CableLayer />
       {!loading && racks.length === 0 && (
         // z-10 clears .react-flow__renderer (z-index 4); without it the pane sits

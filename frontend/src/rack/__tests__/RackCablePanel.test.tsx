@@ -98,7 +98,7 @@ describe('RackCablePanel', () => {
     store().selectCable(ethernet.id)
     render(<RackCablePanel />)
 
-    fireEvent.click(screen.getByText('Fibre'))
+    fireEvent.change(screen.getByLabelText('Cable type'), { target: { value: 'fiber' } })
     expect(selected().type).toBe('fiber')
     expect(selected().color).toBe(CABLE_COLORS.fiber)
   })
@@ -109,7 +109,7 @@ describe('RackCablePanel', () => {
     store().selectCable(ethernet.id)
     render(<RackCablePanel />)
 
-    fireEvent.click(screen.getByText('Fibre'))
+    fireEvent.change(screen.getByLabelText('Cable type'), { target: { value: 'fiber' } })
     expect(selected().type).toBe('fiber')
     expect(selected().color).toBe('#ff00ff')
   })

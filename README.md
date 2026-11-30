@@ -449,8 +449,8 @@ Homelable can exposes a [Model Context Protocol](https://modelcontextprotocol.io
 
 | | Action |
 |---|---|
-| **Read** | List all nodes, edges, full canvas, zones, designs, the device inventory and scan history — and the rack canvases: racks, mounted gear with its front and rear ports, patched cables |
-| **Write** | Add / update / delete nodes, edges and zones, trigger a network scan, approve / hide / restore discovered devices, create and edit inventory entries, build racks and mount, move and patch the gear in them, front and rear |
+| **Read** | List all nodes, edges, full canvas, zones, designs, the device inventory and scan history — and the rack canvases: racks, mounted gear with its front and rear ports, and the cable schedule |
+| **Write** | Add / update / delete nodes, edges and zones, trigger a network scan, approve / hide / restore discovered devices, create and edit inventory entries, build racks, mount gear, and add or edit network, AV and power cables |
 
 ### Setup
 
@@ -532,6 +532,23 @@ Or add it manually to `~/.claude.json`:
 - *"Search the documentation for what we wrote about the backup schedule."*
 - *"Write a runbook page for restoring a Proxmox backup, then link it from the NAS document."*
 - *"Show me what changed in the firewall document, and restore the version before the last edit."*
+
+### Rack cabling tools
+
+- `patch_cable` takes `design_id`, `from_mount_id`, and `from_port`, plus either
+  `to_mount_id` and `to_port` or `to_external` (destination text). Ports can be
+  IDs or labels. For labels, `face` defaults to `front` and `to_face` defaults
+  to `face`. Optional fields are `type`, `color`, `label`, `label_visible`
+  and `properties` (array of `{key, value, icon, visible}` records).
+- `list_cables` takes `design_id` and returns both endpoints and their faces (or
+  an external destination), plus each cable's annotations. `update_cable`
+  takes `design_id`, `cable_id`, and the annotation or type fields to change.
+- `set_device_faceplate` seeds ports from the plate by default. Its optional
+  `ports` list supplies `{label, type, x, y, max_cables?}` records instead,
+  with fresh IDs. The `update_device` fields `rack_ports` and
+  `rack_rear_ports` take the same records with an `id`. A custom plate file
+  uses `maxCables`, for example
+  `{"label":"DB25 OUT","type":"db25","x":0.47,"y":0.32,"maxCables":8}`.
 
 ### Security
 

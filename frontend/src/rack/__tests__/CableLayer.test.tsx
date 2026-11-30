@@ -247,9 +247,9 @@ describe('CableLayer label toggle', () => {
     const [first] = store.cables
     // Every demo run starts on the core switch, so hover the far end: any run
     // that does not touch the hovered device is dimmed.
-    const hovered = first.to.deviceId
+    const hovered = first.to?.deviceId
     const other = store.cables.find(
-      (c) => c.from.deviceId !== hovered && c.to.deviceId !== hovered,
+      (c) => c.from.deviceId !== hovered && c.to?.deviceId !== hovered,
     )!
     store.updateCable(first.id, { label: 'Focused', labelVisible: true })
     store.updateCable(other.id, { label: 'Elsewhere', labelVisible: true })
@@ -385,4 +385,25 @@ describe('CableLayer faces', () => {
     const { container } = render(<CableLayer />)
     expect(hitPaths(container)).toHaveLength(0)
   })
+})
+
+it('draws destination tags on the connected face and opposite-face tags at both ends', () => {
+  const store = useRackStore.getState()
+  const [source, target] = store.devices
+  const frontPort = source.ports[0]
+  const rearPort = { id: 'zone2', label: 'Zone 2', type: 'rca' as const, x: 0.25, y: 0.5 }
+  useRackStore.setState({ cables: [], cableVisibility: 'always', face: 'rear' })
+  store.setPorts(target.id, [rearPort], 'rear')
+  store.addCable({ deviceId: target.id, portId: rearPort.id }, { deviceId: source.id, portId: frontPort.id })
+  store.updatePort(target.id, rearPort.id, { maxCables: 2 })
+  store.addCable({ deviceId: target.id, portId: rearPort.id }, 'Living room')
+
+  const { getAllByTestId, getByText, queryByText } = render(<CableLayer />)
+  expect(getAllByTestId('cable-destination')).toHaveLength(2)
+  expect(getByText(`→ front · ${source.label} · ${frontPort.label}`, { selector: 'text' })).toBeVisible()
+  expect(getByText('Living room', { selector: 'text' })).toBeVisible()
+  act(() => store.setFace('front'))
+  expect(getAllByTestId('cable-destination')).toHaveLength(1)
+  expect(getByText(`→ rear · ${target.label} · Zone 2`, { selector: 'text' })).toBeVisible()
+  expect(queryByText('Living room')).toBeNull()
 })
