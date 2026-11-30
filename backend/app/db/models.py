@@ -197,6 +197,12 @@ class RackDevice(Base):
     port_visibility: Mapped[str] = mapped_column(String, default="auto")
     # [{id, label, type, x, y}] — positions are unit coordinates on the plate.
     ports: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    # The rear side, drawn by the rack's rear view: its plate, its fill override
+    # and its own port list (same record shape, ids unique across both faces).
+    # A NULL plate is "none picked" — the renderer draws a plain rear.
+    rear_faceplate_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    rear_color: Mapped[str | None] = mapped_column(String, nullable=True)
+    rear_ports: Mapped[list[Any]] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
@@ -308,6 +314,11 @@ class InventoryDevice(Base):
     rack_bay_color: Mapped[str | None] = mapped_column(String, nullable=True)
     # [{id, label, type, x, y}] — x/y are unit coordinates on the plate.
     rack_ports: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    # The rear side of the same modelisation: rear plate, its fill override and
+    # its ports. All NULL for a device whose rear was never modelled.
+    rack_rear_faceplate_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    rack_rear_color: Mapped[str | None] = mapped_column(String, nullable=True)
+    rack_rear_ports: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
 
     # Transient (not persisted): populated per-request by the scan routes to report
     # how many canvases this device already appears on. Not a mapped column.

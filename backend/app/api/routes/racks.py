@@ -143,6 +143,11 @@ def _rack_model(device: InventoryDevice) -> dict[str, Any] | None:
         "text_color": device.rack_text_color,
         "bay_color": device.rack_bay_color,
         "ports": [p for p in (device.rack_ports or []) if isinstance(p, dict) and p.get("id")],
+        "rear_faceplate_id": device.rack_rear_faceplate_id,
+        "rear_color": device.rack_rear_color,
+        "rear_ports": [
+            p for p in (device.rack_rear_ports or []) if isinstance(p, dict) and p.get("id")
+        ],
     }
 
 
@@ -190,8 +195,8 @@ def _with_model(
     bigger footprint lands on no neighbour — the placement rule the canvas itself
     enforces, and one a plain rail check misses: a 4U model overlaid on a mount
     with a device one U above it would draw two plates on the same U, and save
-    back in that state. The plate, its colour and its ports always are, since
-    none of them can overflow anything.
+    back in that state. The plate, its colour and its ports — front and rear —
+    always are, since none of them can overflow anything.
     """
     row = RackDeviceResponse.model_validate(device)
     if model is None:
@@ -202,6 +207,9 @@ def _with_model(
         "color": model["color"],
         "text_color": model["text_color"],
         "bay_color": model["bay_color"],
+        "rear_faceplate_id": model["rear_faceplate_id"],
+        "rear_color": model["rear_color"],
+        "rear_ports": model["rear_ports"],
     }
     u_height = row.u_height
     if _height_fits(row.u_start, model["u_height"], rack_u_height) and not _overlaps(
@@ -352,6 +360,11 @@ async def save_racks(
     for device_data in body.devices:
         payload = device_data.model_dump()
         payload["design_id"] = body.design_id
+        # A client that predates the rear view sends no rear side. Its save must
+        # not read as "this device has no rear": the stored one stays as it is.
+        if not device_data.sends_rear:
+            for field in ("rear_faceplate_id", "rear_color", "rear_ports"):
+                del payload[field]
         db_device = await _owned(db, RackDevice, device_data.id, body.design_id)
         # The size this mount held before the save, to tell a real resize from an
         # echo of what the load handed out. See the write-through below.
@@ -373,6 +386,12 @@ async def save_racks(
                 entry.rack_text_color = device_data.text_color
                 entry.rack_bay_color = device_data.bay_color
                 entry.rack_ports = [p for p in device_data.ports if isinstance(p, dict)]
+                if device_data.sends_rear:
+                    entry.rack_rear_faceplate_id = device_data.rear_faceplate_id
+                    entry.rack_rear_color = device_data.rear_color
+                    entry.rack_rear_ports = [
+                        p for p in device_data.rear_ports if isinstance(p, dict)
+                    ]
                 # Size, unlike the plate, is not written back blind. The load
                 # overlays it only where it still fits this rack, so a mount can
                 # legitimately hold less than the row does — and saving that back
@@ -505,6 +524,9 @@ async def rack_inventory(
                 rack_text_color=device.rack_text_color,
                 rack_bay_color=device.rack_bay_color,
                 rack_ports=device.rack_ports or [],
+                rack_rear_faceplate_id=device.rack_rear_faceplate_id,
+                rack_rear_color=device.rack_rear_color,
+                rack_rear_ports=device.rack_rear_ports or [],
             )
         )
     return RackInventoryResponse(items=items)

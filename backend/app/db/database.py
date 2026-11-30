@@ -52,6 +52,31 @@ RACK_DEVICE_COLOR_MIGRATIONS: tuple[tuple[str, str], ...] = (
     ("rack_devices.bay_color", "ALTER TABLE rack_devices ADD COLUMN bay_color TEXT"),
 )
 
+# The rear view. A mount gains a rear plate, a rear fill override and a rear port
+# list, and the inventory row — which owns the rack modelisation — gains the same
+# three. All nullable: NULL on every existing row is "no rear modelled", which
+# the canvas draws as a plain rear plate.
+RACK_REAR_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    (
+        "rack_devices.rear_faceplate_id",
+        "ALTER TABLE rack_devices ADD COLUMN rear_faceplate_id TEXT",
+    ),
+    ("rack_devices.rear_color", "ALTER TABLE rack_devices ADD COLUMN rear_color TEXT"),
+    ("rack_devices.rear_ports", "ALTER TABLE rack_devices ADD COLUMN rear_ports JSON"),
+    (
+        "device_inventory.rack_rear_faceplate_id",
+        "ALTER TABLE device_inventory ADD COLUMN rack_rear_faceplate_id TEXT",
+    ),
+    (
+        "device_inventory.rack_rear_color",
+        "ALTER TABLE device_inventory ADD COLUMN rack_rear_color TEXT",
+    ),
+    (
+        "device_inventory.rack_rear_ports",
+        "ALTER TABLE device_inventory ADD COLUMN rack_rear_ports JSON",
+    ),
+)
+
 # DDL for the documents feature that `Base.metadata.create_all` does not apply:
 # the column additions it never makes to an existing table, plus a virtual table
 # and partial indexes it cannot express at all. Shared with the test fixtures so
@@ -673,6 +698,11 @@ async def init_db() -> None:
             ),
             ("device_inventory.rack_ports", "ALTER TABLE device_inventory ADD COLUMN rack_ports JSON"),
         ):
+            await _try_migrate(conn, sql, label=label)
+        # The rear view: rear plate, rear fill and rear ports, on the mount and on
+        # the inventory row that owns the modelisation. Runs after the rename to
+        # `device_inventory` above, like the front-panel columns.
+        for label, sql in RACK_REAR_MIGRATIONS:
             await _try_migrate(conn, sql, label=label)
         for label, sql in (
             (

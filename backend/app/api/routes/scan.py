@@ -23,6 +23,7 @@ from app.db.models import (
     ScanRun,
 )
 from app.schemas.nodes import NodeCreate
+from app.schemas.racks import shared_port_ids
 from app.schemas.scan import (
     InventoryDeviceCreate,
     InventoryDeviceResponse,
@@ -538,6 +539,18 @@ async def update_pending(
     if "mac" in data:
         # Same reason as create_pending: dedup matches MACs by equality.
         data["mac"] = normalize_mac(data["mac"])
+    # Port ids are unique across a device's two faces. The schema catches a
+    # payload carrying both lists; one sent alone is measured against the other
+    # as stored.
+    shared = shared_port_ids(
+        data.get("rack_ports", device.rack_ports),
+        data.get("rack_rear_ports", device.rack_rear_ports),
+    )
+    if shared:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The same port id is on the front and on the rear: {sorted(shared)}",
+        )
     for field, value in data.items():
         setattr(device, field, value)
 
@@ -555,6 +568,7 @@ _DUPLICATED_FIELDS = (
     "device_subtype", "notes", "cpu_count", "cpu_model", "ram_gb", "disk_gb",
     "show_hardware", "check_method", "rack_faceplate_id", "rack_u_height",
     "rack_col_span", "rack_color", "rack_text_color", "rack_bay_color",
+    "rack_rear_faceplate_id", "rack_rear_color",
 )
 
 
@@ -587,6 +601,11 @@ async def duplicate_pending(
         rack_ports=(
             [{**p, "id": str(uuid.uuid4())} for p in source.rack_ports]
             if source.rack_ports is not None
+            else None
+        ),
+        rack_rear_ports=(
+            [{**p, "id": str(uuid.uuid4())} for p in source.rack_rear_ports]
+            if source.rack_rear_ports is not None
             else None
         ),
     )

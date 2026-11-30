@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
-from app.schemas.racks import RACK_COLUMNS, hex_color_or_none
+from app.schemas.racks import RACK_COLUMNS, hex_color_or_none, shared_port_ids
 
 # Tallest plate the rack canvas offers; `MAX_RACK_U` on the frontend.
 MAX_PLATE_U = 48
@@ -72,8 +72,12 @@ class InventoryDeviceResponse(BaseModel):
     rack_text_color: str | None = None
     rack_bay_color: str | None = None
     rack_ports: list[Any] = []
+    # The rear side of the same modelisation, drawn by the rack's rear view.
+    rack_rear_faceplate_id: str | None = None
+    rack_rear_color: str | None = None
+    rack_rear_ports: list[Any] = []
 
-    @field_validator("rack_ports", mode="before")
+    @field_validator("rack_ports", "rack_rear_ports", mode="before")
     @classmethod
     def _coerce_rack_ports(cls, v: Any) -> list[Any]:
         """NULL on every row written before the column existed."""
@@ -190,8 +194,13 @@ class InventoryDeviceUpdate(BaseModel):
     rack_text_color: str | None = None
     rack_bay_color: str | None = None
     rack_ports: list[Any] | None = None
+    # The rear side: its plate, its fill override and its own ports. Port ids are
+    # unique across both faces — a cable names a port by id alone.
+    rack_rear_faceplate_id: str | None = None
+    rack_rear_color: str | None = None
+    rack_rear_ports: list[Any] | None = None
 
-    @field_validator("rack_text_color", "rack_bay_color", mode="before")
+    @field_validator("rack_text_color", "rack_bay_color", "rack_rear_color", mode="before")
     @classmethod
     def _hex_or_none(cls, v: Any) -> str | None:
         return hex_color_or_none(v)
@@ -210,13 +219,24 @@ class InventoryDeviceUpdate(BaseModel):
             raise ValueError(f"rack_col_span must be between 1 and {RACK_COLUMNS}")
         return v
 
-    @field_validator("rack_ports")
+    @field_validator("rack_ports", "rack_rear_ports")
     @classmethod
     def _plate_ports(cls, v: list[Any] | None) -> list[Any] | None:
         """A port with no id is not a port: no cable could ever name it."""
         if v is None:
             return None
         return [p for p in v if isinstance(p, dict) and p.get("id")]
+
+    @model_validator(mode="after")
+    def _port_ids_are_unique_across_faces(self) -> "InventoryDeviceUpdate":
+        """Checked here when both lists are sent; the route checks a lone one
+        against what the row already holds."""
+        shared = shared_port_ids(self.rack_ports, self.rack_rear_ports)
+        if shared:
+            raise ValueError(
+                f"The same port id is on the front and on the rear: {sorted(shared)}"
+            )
+        return self
 
 
 class ScanRunResponse(BaseModel):

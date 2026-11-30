@@ -32,6 +32,22 @@ def hex_color_or_none(v: Any) -> str | None:
     raise ValueError("must be a hex colour like #1a2b3c")
 
 
+def port_ids(ports: Any) -> set[str]:
+    """Ids of the usable ports in an opaque port list."""
+    if not isinstance(ports, list):
+        return set()
+    return {str(p["id"]) for p in ports if isinstance(p, dict) and p.get("id")}
+
+
+def shared_port_ids(front: Any, rear: Any) -> set[str]:
+    """Port ids that appear on both faces of one device.
+
+    A cable names a port by id alone, so an id on both the front and the rear
+    would make its face — and the plate it is drawn on — ambiguous.
+    """
+    return port_ids(front) & port_ids(rear)
+
+
 class RackSave(BaseModel):
     id: str
     name: str
@@ -83,11 +99,27 @@ class RackDeviceSave(BaseModel):
     status: str = "unknown"
     port_visibility: str = "auto"
     ports: list[Any] = []
+    # The rear side. A client that predates the rear view sends none of these,
+    # and the route then leaves what is stored alone (see `sends_rear`).
+    rear_faceplate_id: str | None = None
+    rear_color: str | None = None
+    rear_ports: list[Any] = []
 
-    @field_validator("text_color", "bay_color", mode="before")
+    @field_validator("text_color", "bay_color", "rear_color", mode="before")
     @classmethod
     def _hex_or_none(cls, v: Any) -> str | None:
         return hex_color_or_none(v)
+
+    @field_validator("rear_ports", mode="before")
+    @classmethod
+    def _rear_ports_or_empty(cls, v: Any) -> list[Any]:
+        """NULL is what a mount saved before the rear view carries."""
+        return v if isinstance(v, list) else []
+
+    @property
+    def sends_rear(self) -> bool:
+        """Whether this payload states the rear side at all."""
+        return bool({"rear_faceplate_id", "rear_color", "rear_ports"} & self.model_fields_set)
 
     @field_validator("port_visibility", mode="before")
     @classmethod
@@ -127,6 +159,16 @@ class RackDeviceSave(BaseModel):
         if self.col_start + self.col_span > RACK_COLUMNS:
             raise ValueError(
                 f"col_start + col_span must not exceed the {RACK_COLUMNS}-column grid"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _port_ids_are_unique_across_faces(self) -> "RackDeviceSave":
+        shared = shared_port_ids(self.ports, self.rear_ports)
+        if shared:
+            raise ValueError(
+                f"Device {self.id} uses the same port id on its front and its rear: "
+                f"{sorted(shared)}"
             )
         return self
 
@@ -231,6 +273,31 @@ class RackSaveRequest(BaseModel):
                         )
         return self
 
+    @model_validator(mode="after")
+    def _cables_stay_on_one_face(self) -> "RackSaveRequest":
+        """A cable joins two front ports or two rear ports, never one of each.
+
+        The canvas draws one face at a time, so a front-to-rear cable would have
+        an end on a plate that is not on screen. An endpoint whose port this
+        payload does not list is left alone — ports are opaque JSON here, and
+        the load overlays the inventory row's own list onto the mount anyway.
+        """
+        faces: dict[tuple[str, str], str] = {}
+        for device in self.devices:
+            for port_id in port_ids(device.ports):
+                faces[(device.id, port_id)] = "front"
+            for port_id in port_ids(device.rear_ports):
+                faces[(device.id, port_id)] = "rear"
+        for cable in self.cables:
+            start = faces.get((cable.from_device_id, cable.from_port_id))
+            end = faces.get((cable.to_device_id, cable.to_port_id))
+            if start and end and start != end:
+                raise ValueError(
+                    f"Cable {cable.id} joins a {start} port to a {end} port; "
+                    "a cable stays on one face of the rack"
+                )
+        return self
+
 
 class RackResponse(BaseModel):
     id: str
@@ -270,6 +337,9 @@ class RackDeviceResponse(BaseModel):
     status: str
     port_visibility: str = "auto"
     ports: list[Any] = []
+    rear_faceplate_id: str | None = None
+    rear_color: str | None = None
+    rear_ports: list[Any] = []
 
     @field_validator("port_visibility", mode="before")
     @classmethod
@@ -277,7 +347,7 @@ class RackDeviceResponse(BaseModel):
         """Rows written before the column existed read back as NULL."""
         return str(v) if v in PORT_VISIBILITIES else "auto"
 
-    @field_validator("ports", mode="before")
+    @field_validator("ports", "rear_ports", mode="before")
     @classmethod
     def _coerce_ports(cls, v: Any) -> list[Any]:
         return v if isinstance(v, list) else []
@@ -379,8 +449,12 @@ class RackInventoryItem(BaseModel):
     rack_text_color: str | None = None
     rack_bay_color: str | None = None
     rack_ports: list[dict[str, Any]] = []
+    # The rear side of the same modelisation.
+    rack_rear_faceplate_id: str | None = None
+    rack_rear_color: str | None = None
+    rack_rear_ports: list[dict[str, Any]] = []
 
-    @field_validator("rack_ports", mode="before")
+    @field_validator("rack_ports", "rack_rear_ports", mode="before")
     @classmethod
     def _clean_ports(cls, v: Any) -> list[dict[str, Any]]:
         """NULL for a row written before the column existed; junk stays out."""

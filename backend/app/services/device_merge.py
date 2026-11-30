@@ -74,6 +74,9 @@ _FILL_SCALARS = (
     "rack_text_color",
     "rack_bay_color",
     "rack_ports",
+    "rack_rear_faceplate_id",
+    "rack_rear_color",
+    "rack_rear_ports",
 )
 
 

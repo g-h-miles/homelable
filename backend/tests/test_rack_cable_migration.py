@@ -9,7 +9,12 @@ its rows, and survive a second boot untouched.
 import pytest
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.db.database import RACK_CABLE_MIGRATIONS, RACK_DEVICE_COLOR_MIGRATIONS, _try_migrate
+from app.db.database import (
+    RACK_CABLE_MIGRATIONS,
+    RACK_DEVICE_COLOR_MIGRATIONS,
+    RACK_REAR_MIGRATIONS,
+    _try_migrate,
+)
 
 pytestmark = pytest.mark.asyncio
 
@@ -81,3 +86,42 @@ async def test_adds_the_plate_colour_columns_to_a_legacy_mount_table(tmp_path):
     await engine.dispose()
     # An existing mount keeps its fill and gains no override.
     assert tuple(row) == ("#fff", None, None)
+
+
+async def test_adds_the_rear_columns_to_legacy_tables(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'legacy.db'}")
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "CREATE TABLE rack_devices (id VARCHAR PRIMARY KEY, faceplate_id VARCHAR, ports JSON)"
+        )
+        await conn.exec_driver_sql(
+            "INSERT INTO rack_devices (id, faceplate_id, ports) VALUES ('d1', 'switch-24', '[]')"
+        )
+        await conn.exec_driver_sql(
+            "CREATE TABLE device_inventory (id VARCHAR PRIMARY KEY, rack_faceplate_id VARCHAR)"
+        )
+        await conn.exec_driver_sql(
+            "INSERT INTO device_inventory (id, rack_faceplate_id) VALUES ('i1', 'switch-24')"
+        )
+
+    for _ in range(2):
+        async with engine.begin() as conn:
+            for label, sql in RACK_REAR_MIGRATIONS:
+                await _try_migrate(conn, sql, label=label)
+
+    async with engine.begin() as conn:
+        mount = (
+            await conn.exec_driver_sql(
+                "SELECT faceplate_id, rear_faceplate_id, rear_color, rear_ports FROM rack_devices"
+            )
+        ).one()
+        entry = (
+            await conn.exec_driver_sql(
+                "SELECT rack_faceplate_id, rack_rear_faceplate_id, rack_rear_color, "
+                "rack_rear_ports FROM device_inventory"
+            )
+        ).one()
+    await engine.dispose()
+    # Existing rows keep their front panel and gain no rear.
+    assert tuple(mount) == ("switch-24", None, None, None)
+    assert tuple(entry) == ("switch-24", None, None, None)

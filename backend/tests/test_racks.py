@@ -407,6 +407,222 @@ class TestPlateColours:
         assert (res.json()["rack_text_color"], res.json()["rack_bay_color"]) == ("#111111", "#eeeeee")
 
 
+class TestRearView:
+    """The rear side of a mount: its own plate, fill and ports, owned by the
+    inventory row like the front, with cables that never cross faces."""
+
+    REAR_PORTS = [{"id": "r1", "label": "eth1", "type": "rj45", "x": 0.8, "y": 0.5}]
+
+    async def _mounted(self, client: AsyncClient, headers: dict, db_session, **device) -> str:
+        return await TestDeviceRackModel()._mounted(client, headers, db_session, **device)
+
+    async def _load(self, client: AsyncClient, headers: dict, design_id: str) -> dict:
+        return (await client.get(f"/api/v1/racks?design_id={design_id}", headers=headers)).json()
+
+    async def test_round_trips_and_writes_through_to_the_inventory(
+        self, client: AsyncClient, headers, db_session
+    ):
+        design_id = await self._mounted(
+            client, headers, db_session,
+            rear_faceplate_id="rear-switch", rear_color="#ABCDEF", rear_ports=self.REAR_PORTS,
+        )
+        entry = await db_session.get(InventoryDevice, "inv-sw")
+        await db_session.refresh(entry)
+        assert entry.rack_rear_faceplate_id == "rear-switch"
+        assert entry.rack_rear_color == "#abcdef"
+        assert entry.rack_rear_ports == self.REAR_PORTS
+
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert device["rear_faceplate_id"] == "rear-switch"
+        assert device["rear_color"] == "#abcdef"
+        assert device["rear_ports"] == self.REAR_PORTS
+
+    async def test_defaults_to_no_rear(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        await client.post("/api/v1/racks/save", json=_state(design_id), headers=headers)
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert (device["rear_faceplate_id"], device["rear_color"], device["rear_ports"]) == (
+            None, None, [],
+        )
+
+    async def test_load_serves_the_inventory_rear_over_the_mount_copy(
+        self, client: AsyncClient, headers, db_session
+    ):
+        design_id = await self._mounted(client, headers, db_session)
+        entry = await db_session.get(InventoryDevice, "inv-sw")
+        entry.rack_rear_faceplate_id = "rear-server-1u"
+        entry.rack_rear_ports = self.REAR_PORTS
+        await db_session.commit()
+
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert device["rear_faceplate_id"] == "rear-server-1u"
+        assert device["rear_ports"] == self.REAR_PORTS
+
+    async def test_the_tray_offers_the_saved_rear(self, client: AsyncClient, headers, db_session):
+        design_id = await self._mounted(
+            client, headers, db_session, rear_faceplate_id="rear-switch", rear_ports=self.REAR_PORTS
+        )
+        items = (
+            await client.get(f"/api/v1/racks/inventory?design_id={design_id}", headers=headers)
+        ).json()["items"]
+        item = next(i for i in items if i["id"] == "inv-sw")
+        assert item["rack_rear_faceplate_id"] == "rear-switch"
+        assert item["rack_rear_ports"] == self.REAR_PORTS
+
+    async def test_a_save_that_names_no_rear_leaves_the_stored_one(
+        self, client: AsyncClient, headers, db_session
+    ):
+        """A client that predates the rear view must not wipe it by saving."""
+        design_id = await self._mounted(
+            client, headers, db_session, rear_faceplate_id="rear-switch", rear_ports=self.REAR_PORTS
+        )
+        state = _state(design_id, cables=[])
+        state["devices"] = [{**state["devices"][0], "device_id": "inv-sw", "label": "renamed"}]
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 200, res.text
+
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert device["label"] == "renamed"
+        assert device["rear_faceplate_id"] == "rear-switch"
+        assert device["rear_ports"] == self.REAR_PORTS
+        entry = await db_session.get(InventoryDevice, "inv-sw")
+        await db_session.refresh(entry)
+        assert entry.rack_rear_ports == self.REAR_PORTS
+
+    async def test_an_empty_rear_clears_the_stored_one(
+        self, client: AsyncClient, headers, db_session
+    ):
+        design_id = await self._mounted(
+            client, headers, db_session, rear_faceplate_id="rear-switch", rear_ports=self.REAR_PORTS
+        )
+        state = _state(design_id, cables=[])
+        state["devices"] = [
+            {**state["devices"][0], "device_id": "inv-sw", "rear_faceplate_id": None, "rear_ports": []}
+        ]
+        await client.post("/api/v1/racks/save", json=state, headers=headers)
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert (device["rear_faceplate_id"], device["rear_ports"]) == (None, [])
+
+    async def test_an_accessory_keeps_its_rear_on_the_mount(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id, cables=[])
+        state["devices"] = [
+            {**state["devices"][0], "rear_faceplate_id": "rear-blank", "rear_color": "#222222"}
+        ]
+        await client.post("/api/v1/racks/save", json=state, headers=headers)
+        device = (await self._load(client, headers, design_id))["devices"][0]
+        assert (device["rear_faceplate_id"], device["rear_color"]) == ("rear-blank", "#222222")
+
+    async def test_rejects_a_rear_colour_that_is_not_hex(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][0]["rear_color"] = "red"
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 422
+
+    async def test_accepts_a_cable_between_two_rear_ports(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][0]["rear_ports"] = [{"id": "r1", "label": "eth1", "type": "rj45"}]
+        state["devices"][1]["rear_ports"] = [{"id": "r2", "label": "eth1", "type": "rj45"}]
+        state["cables"].append({
+            "id": "cbl-rear", "from_device_id": "dev-sw", "from_port_id": "r1",
+            "to_device_id": "dev-nas", "to_port_id": "r2",
+        })
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 200, res.text
+        cables = (await self._load(client, headers, design_id))["cables"]
+        assert {c["id"] for c in cables} == {"cbl-1", "cbl-rear"}
+
+    async def test_rejects_a_cable_from_a_front_port_to_a_rear_port(
+        self, client: AsyncClient, headers
+    ):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][1]["rear_ports"] = [{"id": "r2", "label": "eth1", "type": "rj45"}]
+        state["cables"] = [{
+            "id": "cbl-cross", "from_device_id": "dev-sw", "from_port_id": "p1",
+            "to_device_id": "dev-nas", "to_port_id": "r2",
+        }]
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 422
+        assert "front port to a rear port" in res.text
+
+    async def test_rejects_a_port_id_used_on_both_faces(self, client: AsyncClient, headers):
+        design_id = await _design(client, headers)
+        state = _state(design_id)
+        state["devices"][0]["rear_ports"] = [{"id": "p1", "label": "dup", "type": "rj45"}]
+        res = await client.post("/api/v1/racks/save", json=state, headers=headers)
+        assert res.status_code == 422
+        assert "front and its rear" in res.text
+
+    async def test_the_inventory_edits_the_rear(self, client: AsyncClient, headers, db_session):
+        db_session.add(InventoryDevice(
+            id="inv-edit", ip="192.168.1.20", rack_faceplate_id="server-1u",
+            rack_ports=[{"id": "p1", "label": "eth1", "type": "rj45"}],
+        ))
+        await db_session.commit()
+        res = await client.patch(
+            "/api/v1/scan/pending/inv-edit",
+            json={
+                "rack_rear_faceplate_id": "rear-server-1u",
+                "rack_rear_color": "#ABCDEF",
+                "rack_rear_ports": [*self.REAR_PORTS, {"label": "no id"}],
+            },
+            headers=headers,
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["rack_rear_faceplate_id"] == "rear-server-1u"
+        assert body["rack_rear_color"] == "#abcdef"
+        # A port with no id is dropped: no cable could ever name it.
+        assert body["rack_rear_ports"] == self.REAR_PORTS
+
+    async def test_the_inventory_refuses_a_port_id_on_both_faces(
+        self, client: AsyncClient, headers, db_session
+    ):
+        db_session.add(InventoryDevice(
+            id="inv-edit", ip="192.168.1.20", rack_faceplate_id="server-1u",
+            rack_ports=[{"id": "p1", "label": "eth1", "type": "rj45"}],
+        ))
+        await db_session.commit()
+        # Against the stored front list…
+        lone = await client.patch(
+            "/api/v1/scan/pending/inv-edit",
+            json={"rack_rear_ports": [{"id": "p1", "label": "eth1", "type": "rj45"}]},
+            headers=headers,
+        )
+        assert lone.status_code == 422
+        # …and inside one payload.
+        both = await client.patch(
+            "/api/v1/scan/pending/inv-edit",
+            json={
+                "rack_ports": [{"id": "x", "label": "a", "type": "rj45"}],
+                "rack_rear_ports": [{"id": "x", "label": "b", "type": "rj45"}],
+            },
+            headers=headers,
+        )
+        assert both.status_code == 422
+
+    async def test_a_duplicated_device_keeps_its_rear_with_fresh_port_ids(
+        self, client: AsyncClient, headers, db_session
+    ):
+        db_session.add(InventoryDevice(
+            id="inv-src", ip="192.168.1.30", rack_faceplate_id="server-1u",
+            rack_rear_faceplate_id="rear-server-1u", rack_rear_color="#111111",
+            rack_rear_ports=self.REAR_PORTS,
+        ))
+        await db_session.commit()
+        res = await client.post("/api/v1/scan/pending/inv-src/duplicate", headers=headers)
+        assert res.status_code == 201, res.text
+        body = res.json()
+        assert (body["rack_rear_faceplate_id"], body["rack_rear_color"]) == (
+            "rear-server-1u", "#111111",
+        )
+        assert [p["label"] for p in body["rack_rear_ports"]] == ["eth1"]
+        assert body["rack_rear_ports"][0]["id"] != "r1"
+
+
 class TestSaveAndLoad:
     async def test_round_trips_the_full_state(self, client: AsyncClient, headers):
         design_id = await _design(client, headers)
