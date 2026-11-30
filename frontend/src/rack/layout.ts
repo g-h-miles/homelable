@@ -4,7 +4,7 @@
  * All U values are 1-based and counted from the bottom rail, whatever the
  * rack's `numbering` setting is — numbering only affects the printed labels.
  */
-import { RACK_COLUMNS, type Port, type Rack, type RackDevice } from '@/types'
+import { RACK_COLUMNS, type Port, type Rack, type RackDevice, type RackFace } from '@/types'
 
 /** Pixel height of one rack unit at zoom 1. */
 export const U_PX = 24
@@ -91,24 +91,42 @@ export interface Box {
   height: number
 }
 
-/** Device box relative to the rack node. */
-export function deviceBox(rack: Rack, device: RackDevice): Box {
+/**
+ * Left column of a span as drawn on `face`.
+ *
+ * Placement is stored as seen from the front. Walking round the rack swaps left
+ * and right, so the rear view draws every span mirrored across the 12-column
+ * grid. Mirroring twice gives the start back, which is how a rear-view drop is
+ * turned into stored columns.
+ */
+export function faceColStart(face: RackFace, colStart: number, colSpan: number): number {
+  return face === 'rear' ? RACK_COLUMNS - colStart - colSpan : colStart
+}
+
+/** Device box relative to the rack node, on the face being drawn. */
+export function deviceBox(rack: Rack, device: RackDevice, face: RackFace = 'front'): Box {
   const col = columnWidth(rack)
   return {
-    x: interiorLeft(rack) + device.colStart * col,
+    x: interiorLeft(rack) + faceColStart(face, device.colStart, device.colSpan) * col,
     y: uToY(rack, device.uStart, device.uHeight),
     width: device.colSpan * col,
     height: device.uHeight * U_PX,
   }
 }
 
-/** Port centre in canvas coordinates (rack position included). */
+/**
+ * Port centre in canvas coordinates (rack position included).
+ *
+ * `face` is the face the port is on: a rear port sits on the mirrored box, at
+ * its own coordinates — a rear plate is laid out as seen from behind.
+ */
 export function portPosition(
   rack: Rack,
   device: RackDevice,
   port: Port,
+  face: RackFace = 'front',
 ): { x: number; y: number } {
-  const box = deviceBox(rack, device)
+  const box = deviceBox(rack, device, face)
   return {
     x: rack.position.x + box.x + port.x * box.width,
     y: rack.position.y + box.y + port.y * box.height,

@@ -99,3 +99,60 @@ describe('DeviceFaceplateEditor colours', () => {
   })
 })
 
+describe('DeviceFaceplateEditor — rear panel', () => {
+  const openRear = () => fireEvent.click(screen.getByRole('button', { name: 'Rear panel' }))
+  const withRear: DeviceRackModel = {
+    ...model,
+    rearFaceplateId: 'rear-switch',
+    rearPorts: [{ id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }],
+  }
+
+  it('names the rear folded away, and draws it on demand even read-only', () => {
+    draw({ editable: false, value: withRear })
+    expect(screen.getByRole('button', { name: 'Rear panel' })).toHaveTextContent(
+      'Switch rear — power inlet · 1 port',
+    )
+    expect(screen.getAllByTestId('faceplate-stage')).toHaveLength(1)
+
+    openRear()
+    expect(screen.getAllByTestId('faceplate-stage')).toHaveLength(2)
+    // Read-only: the plate, and nothing to change it with.
+    expect(screen.queryByLabelText('Rear plate')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add rear port' })).toBeNull()
+  })
+
+  it('seeds the ports of a rear plate picked for a device that had no rear', () => {
+    const { onChange } = draw()
+    openRear()
+    fireEvent.click(screen.getByLabelText('Rear plate'))
+    fireEvent.click(screen.getByRole('button', { name: 'Server rear 1U — PSU, 2 RJ45' }))
+
+    const next = onChange.mock.calls.at(-1)![0] as DeviceRackModel
+    expect(next.rearFaceplateId).toBe('rear-server-1u')
+    expect(next.rearPorts!.map((p) => p.label)).toEqual(['eth1', 'eth2'])
+    // The front panel is not the rear's business.
+    expect(next.faceplateId).toBe(model.faceplateId)
+    expect(next.ports).toEqual(model.ports)
+  })
+
+  it('keeps rear ports a cable may already name when the rear plate changes', () => {
+    const { onChange } = draw({ value: withRear })
+    openRear()
+    fireEvent.click(screen.getByLabelText('Rear plate'))
+    fireEvent.click(screen.getByRole('button', { name: 'Server rear 1U — PSU, 2 RJ45' }))
+
+    const next = onChange.mock.calls.at(-1)![0] as DeviceRackModel
+    expect(next.rearFaceplateId).toBe('rear-server-1u')
+    expect(next.rearPorts).toEqual(withRear.rearPorts)
+  })
+
+  it('edits the rear ports and the rear colour', () => {
+    const { onChange } = draw({ value: withRear })
+    openRear()
+    fireEvent.change(screen.getByLabelText('Rear port mgmt1 label'), { target: { value: 'ipmi' } })
+    expect((onChange.mock.calls.at(-1)![0] as DeviceRackModel).rearPorts![0].label).toBe('ipmi')
+
+    fireEvent.change(screen.getByLabelText('Rear colour override'), { target: { value: '#445566' } })
+    expect((onChange.mock.calls.at(-1)![0] as DeviceRackModel).rearColor).toBe('#445566')
+  })
+})

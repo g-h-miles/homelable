@@ -355,3 +355,34 @@ describe('CableLayer label drag', () => {
   })
 })
 
+describe('CableLayer faces', () => {
+  const rearPort = (id: string) => {
+    const device = useRackStore.getState().devices.find((d) => d.id === id)!
+    return { deviceId: id, portId: device.rearPorts![0].id }
+  }
+
+  it('draws each face only its own cables', () => {
+    const store = useRackStore.getState()
+    store.setCableVisibility('always')
+    const frontCount = store.cables.length
+    const rearId = store.addCable(rearPort('dev-pve1'), rearPort('dev-pve2'))!
+
+    // The front keeps drawing exactly what it drew before the rear was cabled.
+    const front = render(<CableLayer />)
+    expect(hitPaths(front.container)).toHaveLength(frontCount)
+    expect(front.container.querySelector(`[data-testid="cable-hit-${rearId}"]`)).toBeNull()
+    front.unmount()
+
+    act(() => useRackStore.getState().setFace('rear'))
+    const rear = render(<CableLayer />)
+    expect(hitPaths(rear.container)).toHaveLength(1)
+    expect(rear.container.querySelector(`[data-testid="cable-hit-${rearId}"]`)).not.toBeNull()
+  })
+
+  it('draws nothing on a rear that has no cable', () => {
+    useRackStore.getState().setCableVisibility('always')
+    act(() => useRackStore.getState().setFace('rear'))
+    const { container } = render(<CableLayer />)
+    expect(hitPaths(container)).toHaveLength(0)
+  })
+})

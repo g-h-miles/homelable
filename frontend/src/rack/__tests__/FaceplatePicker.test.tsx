@@ -5,7 +5,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { FaceplatePicker } from '../components/FaceplatePicker'
-import { FACEPLATES, faceplateGroups } from '../faceplates'
+import { FACEPLATES, REAR_FACEPLATES, faceplateGroups } from '../faceplates'
 
 function setup(props: Partial<React.ComponentProps<typeof FaceplatePicker>> = {}) {
   const onPick = vi.fn()
@@ -80,5 +80,30 @@ describe('FaceplatePicker', () => {
   it('renders nothing while closed', () => {
     setup({ open: false })
     expect(screen.queryByRole('button', { name: 'Server 1U' })).not.toBeInTheDocument()
+  })
+})
+
+describe('FaceplatePicker — rear plates', () => {
+  it('offers no rear plate when dressing the front', () => {
+    setup()
+    for (const plate of REAR_FACEPLATES) {
+      expect(screen.queryByRole('button', { name: plate.label })).not.toBeInTheDocument()
+    }
+  })
+
+  it('offers the rear plates, and only them, when dressing the rear', () => {
+    setup({ face: 'rear', value: 'rear-blank' })
+    expect(screen.getByText('Choose a rear plate')).toBeInTheDocument()
+    for (const plate of REAR_FACEPLATES) {
+      expect(screen.getByRole('button', { name: plate.label })).toBeInTheDocument()
+    }
+    expect(screen.queryByRole('button', { name: 'Server 1U' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Plain rear' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('reports a rear pick', () => {
+    const { onPick } = setup({ face: 'rear', value: 'rear-blank' })
+    fireEvent.click(screen.getByRole('button', { name: 'Switch rear — power inlet' }))
+    expect(onPick).toHaveBeenCalledWith('rear-switch')
   })
 })

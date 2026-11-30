@@ -86,3 +86,23 @@ describe('RackToolbarActions cable labels', () => {
   })
 })
 
+describe('RackToolbarActions rack face', () => {
+  const face = (name: string) => screen.getByRole('button', { name })
+
+  it('shows the front by default, with both faces on offer', () => {
+    render(<RackToolbarActions />)
+    expect(face('Front')).toHaveAttribute('aria-pressed', 'true')
+    expect(face('Rear')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('flips the canvas to the rear and back', () => {
+    render(<RackToolbarActions />)
+    fireEvent.click(face('Rear'))
+    expect(useRackStore.getState().face).toBe('rear')
+    expect(face('Rear')).toHaveAttribute('aria-pressed', 'true')
+    expect(face('Front')).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(face('Front'))
+    expect(useRackStore.getState().face).toBe('front')
+  })
+})

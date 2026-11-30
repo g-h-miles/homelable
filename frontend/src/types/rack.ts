@@ -48,8 +48,23 @@ export interface Rack {
 // Ports
 // ---------------------------------------------------------------------------
 
-/** Only data ports for now — power cabling is out of v1. */
-export type PortType = 'rj45' | 'sfp' | 'sfp+'
+/**
+ * Which side of a rack is being looked at. A device has a front panel and a
+ * rear panel, each with its own plate and its own ports; a cable stays on one
+ * face.
+ */
+export type RackFace = 'front' | 'rear'
+
+/**
+ * Every port type, in the order the port editor offers them. Only data ports
+ * for now — power cabling is out of v1.
+ *
+ * Adding a type starts here: `PortType` follows, and the compiler then points
+ * at what else must know it (`PORT_CABLE_TYPE`, the socket artwork).
+ */
+export const PORT_TYPES = ['rj45', 'sfp', 'sfp+'] as const
+
+export type PortType = (typeof PORT_TYPES)[number]
 
 export interface Port {
   id: string
@@ -67,7 +82,8 @@ export interface Port {
  * The rack modelisation of a device — what it looks like in *any* rack.
  *
  * Owned by the Device Inventory row, not by the mount: a device wears the same
- * front panel, at the same size, with the same ports wherever it is racked.
+ * front and rear panels, at the same size, with the same ports wherever it is
+ * racked.
  * Only its placement (`rackId`, `uStart`, `colStart`), its pinned status and its
  * label stay per canvas. Editing a mount writes this back, silently, for every
  * other rack.
@@ -85,6 +101,12 @@ export interface RackModel {
   textColor?: string | null
   bayColor?: string | null
   ports: Port[]
+  /** Rear plate; null or absent when none was picked (a plain rear is drawn). */
+  rearFaceplateId?: string | null
+  /** Rear panel fill override. */
+  rearColor?: string | null
+  /** Ports on the rear plate. Ids are unique across both faces. */
+  rearPorts?: Port[]
 }
 
 // ---------------------------------------------------------------------------
@@ -128,6 +150,14 @@ export interface FaceplateTemplate {
   id: string
   label: string
   kind: FaceplateKind
+  /**
+   * The side of a device this plate draws. Absent means `front`.
+   *
+   * A rear plate is what the rack's rear view wears. It never sizes a mount —
+   * the front plate does — so its `uHeight` and `colSpan` only size the picker
+   * preview.
+   */
+  face?: RackFace
   /** Category used to group the picker list. */
   group: string
   /** Suggested height in U when the template is applied. */
@@ -203,6 +233,19 @@ export interface RackDevice {
    */
   portVisibility?: PortVisibility
   ports: Port[]
+  /**
+   * Plate drawn in the rear view. Absent or null means none was picked, and the
+   * rear view draws a plain plate carrying the label.
+   */
+  rearFaceplateId?: string | null
+  /** Overrides the rear plate's panel fill when set. */
+  rearColor?: string
+  /**
+   * Ports on the rear plate, positioned as seen from behind the rack. Absent
+   * means none. A port id is unique across both faces: a cable names a port by
+   * id alone, and its face follows from the list the id is in.
+   */
+  rearPorts?: Port[]
 }
 
 /**

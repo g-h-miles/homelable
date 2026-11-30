@@ -13,7 +13,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Faceplate } from './Faceplate'
 import { faceplateGroups } from '../faceplates'
 import { useRackPalette } from '../rackTheme'
-import { RACK_COLUMNS, type FaceplateKind, type FaceplateTemplate, type Port } from '@/types'
+import {
+  RACK_COLUMNS,
+  type FaceplateKind,
+  type FaceplateTemplate,
+  type Port,
+  type RackFace,
+} from '@/types'
 
 /** Pixel width of a full-width plate in the preview strip. */
 const PREVIEW_WIDTH = 400
@@ -105,22 +111,24 @@ interface Props {
   value: string
   /** Restrict the catalog — accessories are rack furniture, not devices. */
   kind?: FaceplateKind
+  /** Which side of the device is being dressed. Front plates by default. */
+  face?: RackFace
   onPick: (id: string) => void
   onClose: () => void
 }
 
-export function FaceplatePicker({ open, value, kind, onPick, onClose }: Props) {
+export function FaceplatePicker({ open, value, kind, face = 'front', onPick, onClose }: Props) {
   const [query, setQuery] = useState('')
 
   const groups = useMemo(
     () =>
-      faceplateGroups()
+      faceplateGroups(face)
         .map(({ group, items }) => ({
           group,
           items: items.filter((p) => (!kind || p.kind === kind) && matches(p, query)),
         }))
         .filter((g) => g.items.length > 0),
-    [kind, query],
+    [face, kind, query],
   )
 
   return (
@@ -129,7 +137,9 @@ export function FaceplatePicker({ open, value, kind, onPick, onClose }: Props) {
           plain `max-w-*` here — the override has to carry the same prefix. */}
       <DialogContent className="w-[96vw] max-w-[96vw] sm:max-w-[1440px] border-border bg-popover text-foreground max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-sm font-semibold">Choose a faceplate</DialogTitle>
+          <DialogTitle className="text-sm font-semibold">
+            {face === 'rear' ? 'Choose a rear plate' : 'Choose a faceplate'}
+          </DialogTitle>
         </DialogHeader>
 
         <div className="relative">

@@ -1,5 +1,6 @@
 /**
- * Front-panel templates.
+ * Faceplate templates: `FACEPLATES` for the front of a device, `REAR_FACEPLATES`
+ * for its rear.
  *
  * Artwork and port coordinates are unit coordinates (0..1 on both axes) so a
  * plate scales with U height, rack width and zoom. Every plate reserves three
@@ -8,7 +9,13 @@
  *
  * Templates only seed the ports — the user edits the port list afterwards.
  */
-import { RACK_COLUMNS, type FaceplateTemplate, type Port, type PortType } from '@/types'
+import {
+  RACK_COLUMNS,
+  type FaceplateTemplate,
+  type Port,
+  type PortType,
+  type RackFace,
+} from '@/types'
 import { CUSTOM_FACEPLATES } from './custom-faceplates'
 
 interface BankOptions {
@@ -71,6 +78,17 @@ const NAS_BAND = 0.86
 /** Drop a bank onto the NAS bottom strip — `bank` centres rows on the plate. */
 function nasPorts(ports: Omit<Port, 'id'>[]): Omit<Port, 'id'>[] {
   return ports.map((p) => ({ ...p, y: NAS_BAND }))
+}
+
+/**
+ * Flip a bank left to right.
+ *
+ * The rear of a pass-through panel is its front seen from behind: port 1 is the
+ * leftmost socket on the front and the rightmost on the rear. Numbering stays
+ * with the port, so a rear port sits behind the front port of the same name.
+ */
+function mirrored(ports: Omit<Port, 'id'>[]): Omit<Port, 'id'>[] {
+  return ports.map((p) => ({ ...p, x: 1 - p.x }))
 }
 
 /**
@@ -461,14 +479,137 @@ export const FACEPLATES: FaceplateTemplate[] = [
   },
 ]
 
-// MilesHome: plates drawn for this house (custom-faceplates.ts, generated from
-// /srv/homelab/homelable/custom/faceplates.json at image build time).
-FACEPLATES.push(...(CUSTOM_FACEPLATES as unknown as FaceplateTemplate[]))
+/** Name band of a rear plate. No status LED on the rear, so it starts at the edge. */
+const LABEL_REAR = { x: 0.03, w: 0.2 }
 
-const BY_ID = new Map(FACEPLATES.map((f) => [f.id, f]))
+/**
+ * Rear-panel templates — what the rack's rear view draws.
+ *
+ * Kept apart from `FACEPLATES` so the front catalog, and everything that walks
+ * it, stays what it was. Ports and artwork are laid out as seen from behind the
+ * rack. A rear plate never sizes a mount; `uHeight` and `colSpan` only size the
+ * picker preview.
+ */
+export const REAR_FACEPLATES: FaceplateTemplate[] = [
+  {
+    id: 'rear-blank',
+    label: 'Plain rear',
+    kind: 'device',
+    face: 'rear',
+    group: 'Rear panels',
+    uHeight: 1,
+    colSpan: RACK_COLUMNS,
+    labelBox: { x: 0.03, w: 0.5 },
+    elements: [{ kind: 'panel', fill: STEEL, stroke: '#0d1117' }],
+    ports: [],
+  },
+  {
+    id: 'rear-server-1u',
+    label: 'Server rear 1U — PSU, 2 RJ45',
+    kind: 'device',
+    face: 'rear',
+    group: 'Rear panels',
+    uHeight: 1,
+    colSpan: RACK_COLUMNS,
+    alwaysShowPorts: true,
+    labelBox: LABEL_REAR,
+    elements: [
+      { kind: 'panel', fill: STEEL, stroke: '#0d1117' },
+      // The PSU bay and its power inlet. Artwork only, like every outlet.
+      { kind: 'strip', x: 0.26, y: 0.14, w: 0.16, h: 0.72, fill: BLACK_BOX },
+      { kind: 'outlets', x: 0.28, y: 0.24, w: 0.12, h: 0.52, count: 1 },
+      { kind: 'vents', x: 0.45, y: 0.22, w: 0.3, h: 0.56, cols: 12, rows: 2, fill: VENT },
+    ],
+    ports: bank({ type: 'rj45', count: 2, x: 0.79, w: 0.16, prefix: 'eth' }),
+  },
+  {
+    id: 'rear-server-2u',
+    label: 'Server rear 2U — 2 PSU, 4 RJ45 + 2 SFP+',
+    kind: 'device',
+    face: 'rear',
+    group: 'Rear panels',
+    uHeight: 2,
+    colSpan: RACK_COLUMNS,
+    alwaysShowPorts: true,
+    labelBox: LABEL_REAR,
+    elements: [
+      { kind: 'panel', fill: STEEL, stroke: '#0d1117' },
+      { kind: 'strip', x: 0.26, y: 0.12, w: 0.2, h: 0.76, fill: BLACK_BOX },
+      { kind: 'outlets', x: 0.27, y: 0.3, w: 0.18, h: 0.4, count: 2 },
+      { kind: 'vents', x: 0.49, y: 0.16, w: 0.26, h: 0.68, cols: 10, rows: 4, fill: VENT },
+    ],
+    ports: [
+      ...bank({ type: 'rj45', count: 4, x: 0.78, w: 0.13, perRow: 2, prefix: 'eth' }),
+      ...bank({ type: 'sfp+', count: 2, x: 0.92, w: 0.06, perRow: 1, prefix: 'sfp' }),
+    ],
+  },
+  {
+    id: 'rear-switch',
+    label: 'Switch rear — power inlet',
+    kind: 'device',
+    face: 'rear',
+    group: 'Rear panels',
+    uHeight: 1,
+    colSpan: RACK_COLUMNS,
+    alwaysShowPorts: true,
+    labelBox: LABEL_REAR,
+    elements: [
+      { kind: 'panel', fill: BLACK_BOX, stroke: '#0d1117' },
+      { kind: 'vents', x: 0.28, y: 0.24, w: 0.4, h: 0.52, cols: 14, rows: 2, fill: VENT },
+      { kind: 'outlets', x: 0.85, y: 0.22, w: 0.1, h: 0.56, count: 1 },
+    ],
+    ports: bank({ type: 'rj45', count: 1, x: 0.73, w: 0.08, prefix: 'mgmt' }),
+  },
+  {
+    id: 'rear-patch-24',
+    label: 'Patch panel rear 24',
+    kind: 'device',
+    face: 'rear',
+    group: 'Rear panels',
+    uHeight: 1,
+    colSpan: RACK_COLUMNS,
+    alwaysShowPorts: true,
+    labelBox: { x: 0.82, w: 0.16 },
+    elements: [
+      { kind: 'panel', fill: '#3a3f47', stroke: '#0d1117' },
+      { kind: 'strip', x: 0.02, y: 0.14, w: 0.78, h: 0.72, fill: '#22262c' },
+    ],
+    // The front panel's bank, seen from behind: each rear port sits behind the
+    // front port of the same number.
+    ports: mirrored(bank({ type: 'rj45', count: 24, x: 0.21, w: 0.76, perRow: 24, prefix: '' })),
+  },
+]
+
+/** The rear a device shows until a rear plate is picked for it. */
+export const DEFAULT_REAR_FACEPLATE_ID = 'rear-blank'
+
+/** The side of a device a template draws. */
+export function faceOf(plate: FaceplateTemplate): RackFace {
+  return plate.face === 'rear' ? 'rear' : 'front'
+}
+
+// MilesHome: plates drawn for this house (custom-faceplates.ts, generated from
+// /srv/homelab/homelable/custom/faceplates.json at image build time). Each one
+// joins the catalog of the face it declares; no `face` means the front.
+for (const plate of CUSTOM_FACEPLATES as unknown as FaceplateTemplate[]) {
+  ;(faceOf(plate) === 'rear' ? REAR_FACEPLATES : FACEPLATES).push(plate)
+}
+
+const BY_ID = new Map([...FACEPLATES, ...REAR_FACEPLATES].map((f) => [f.id, f]))
 
 export function getFaceplate(id: string): FaceplateTemplate {
   return BY_ID.get(id) ?? FACEPLATES[0]
+}
+
+/**
+ * The plate a device wears on its rear.
+ *
+ * No plate picked, an id the catalog no longer has, or a front plate stored
+ * here by mistake all draw the plain rear — never a front panel on the back.
+ */
+export function getRearFaceplate(id: string | null | undefined): FaceplateTemplate {
+  const plate = id ? BY_ID.get(id) : undefined
+  return plate && faceOf(plate) === 'rear' ? plate : BY_ID.get(DEFAULT_REAR_FACEPLATE_ID)!
 }
 
 /**
@@ -552,10 +693,12 @@ export function deviceTypeForFaceplate(faceplateId: string): string | null {
   return DEVICE_TYPE_BY_FACEPLATE[faceplateId] ?? null
 }
 
-/** Templates grouped for the picker, preserving catalog order. */
-export function faceplateGroups(): { group: string; items: FaceplateTemplate[] }[] {
+/** One face's templates grouped for the picker, preserving catalog order. */
+export function faceplateGroups(
+  face: RackFace = 'front',
+): { group: string; items: FaceplateTemplate[] }[] {
   const groups: { group: string; items: FaceplateTemplate[] }[] = []
-  for (const plate of FACEPLATES) {
+  for (const plate of face === 'rear' ? REAR_FACEPLATES : FACEPLATES) {
     const existing = groups.find((g) => g.group === plate.group)
     if (existing) existing.items.push(plate)
     else groups.push({ group: plate.group, items: [plate] })

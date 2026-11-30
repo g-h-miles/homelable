@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { PropertyList } from '@/components/common/PropertyList'
 import { CABLE_COLOR_PRESETS, CABLE_COLORS, CABLE_PROPERTY_SUGGESTIONS } from '../rackDefaults'
 import { useRackStore } from '../store'
+import { findPort } from '../faces'
 import type { CableProperty, CableType, RackDevice } from '@/types'
 
 const TYPE_LABELS: Record<CableType, string> = {
@@ -37,7 +38,8 @@ export function RackCablePanel() {
     const device: RackDevice | undefined = devices.find((d) => d.id === ref.deviceId)
     return {
       device: device?.label ?? 'Unknown device',
-      port: device?.ports.find((p) => p.id === ref.portId)?.label ?? '—',
+      // Either face: a rear cable ends on rear ports.
+      port: findPort(device, ref.portId)?.label ?? '—',
     }
   }
 

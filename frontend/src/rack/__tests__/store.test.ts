@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { useRackStore } from '../store'
+import { patchRefusal, useRackStore } from '../store'
 import { getFaceplate } from '../faceplates'
 import { RACK_COLUMNS, type InventoryDevice } from '@/types'
 import { MAX_LABEL_OFFSET, MAX_RACK_U, MIN_RACK_U } from '../rackDefaults'
@@ -1081,5 +1081,178 @@ describe('cable labels', () => {
     const [first, second] = store().cables
     store().moveCableLabel(first.id, { x: 10, y: 10 })
     expect(store().cables.find((c) => c.id === second.id)!.labelOffset).toBeUndefined()
+  })
+})
+
+describe('rear view', () => {
+  const device = (id: string) => store().devices.find((d) => d.id === id)!
+  /** `[mount id, port id]` of a rear port, by index — the demo gives some gear a rear. */
+  const rearRef = (id: string, index = 0) => ({ deviceId: id, portId: device(id).rearPorts![index].id })
+  const frontRef = (id: string, index = 0) => ({ deviceId: id, portId: device(id).ports[index].id })
+  /** A front port of `id` nothing is plugged into yet. */
+  const freeFrontRef = (id: string) => {
+    const used = new Set(store().cables.flatMap((c) => [c.from.portId, c.to.portId]))
+    return { deviceId: id, portId: device(id).ports.find((p) => !used.has(p.id))!.id }
+  }
+
+  it('opens on the front and switches face without marking the canvas dirty', () => {
+    store().markSaved()
+    expect(store().face).toBe('front')
+    store().setFace('rear')
+    expect(store().face).toBe('rear')
+    expect(store().hasUnsavedChanges).toBe(false)
+  })
+
+  it('drops a half-drawn patch and the cable selection when the face changes', () => {
+    store().toggleCableMode()
+    store().selectCable(store().cables[0].id)
+    const a = freeFrontRef('dev-fw')
+    store().startCableDrag(a.deviceId, a.portId)
+    expect(store().cableDraft).not.toBeNull()
+
+    store().setFace('rear')
+    expect(store().cableDraft).toBeNull()
+    expect(store().cableDrag).toBeNull()
+    expect(store().selectedCableId).toBeNull()
+  })
+
+  it('cables two rear ports, with the same rules as the front', () => {
+    const before = store().cables.length
+    const id = store().addCable(rearRef('dev-pve1'), rearRef('dev-pve2'))
+    expect(id).toBeTruthy()
+    expect(store().cables).toHaveLength(before + 1)
+    // One cable per port on the rear too.
+    expect(store().addCable(rearRef('dev-pve1'), rearRef('dev-sw24'))).toBeNull()
+    expect(patchRefusal(store().devices, store().cables, rearRef('dev-pve1'), rearRef('dev-sw24'))).toBe(
+      'port-full',
+    )
+  })
+
+  it('refuses a cable from a front port to a rear port', () => {
+    const before = store().cables.length
+    const front = freeFrontRef('dev-fw')
+    expect(patchRefusal(store().devices, store().cables, front, rearRef('dev-pve1'))).toBe('cross-face')
+    expect(store().addCable(front, rearRef('dev-pve1'))).toBeNull()
+    expect(store().cables).toHaveLength(before)
+  })
+
+  it('reports a cross-face release, so the UI can say why nothing appeared', () => {
+    store().toggleCableMode()
+    const front = freeFrontRef('dev-fw')
+    store().startCableDrag(front.deviceId, front.portId)
+    store().moveCableDrag({ x: 10, y: 10 })
+    expect(store().endCableDrag(rearRef('dev-pve1'))).toBe('cross-face')
+    // And the click-then-click flow reports it on the second press.
+    store().startCableDrag(front.deviceId, front.portId)
+    expect(store().startCableDrag('dev-pve1', rearRef('dev-pve1').portId)).toBe('cross-face')
+  })
+
+  it('replaces the rear ports without touching the front ones or their cables', () => {
+    store().addCable(rearRef('dev-pve1'), rearRef('dev-pve2'))
+    const frontPorts = device('dev-pve1').ports
+    const frontCables = store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1').length
+
+    store().setPorts('dev-pve1', [{ label: 'ipmi', type: 'rj45', x: 0.5, y: 0.5 }], 'rear')
+
+    expect(device('dev-pve1').rearPorts!.map((p) => p.label)).toEqual(['ipmi'])
+    expect(device('dev-pve1').ports).toEqual(frontPorts)
+    // Only the rear cable lost its endpoint.
+    expect(
+      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+    ).toHaveLength(frontCables - 1)
+  })
+
+  it('replaces the front ports without touching the rear ones or their cables', () => {
+    const rearCable = store().addCable(rearRef('dev-pve1'), rearRef('dev-pve2'))
+    const rearPorts = device('dev-pve1').rearPorts
+
+    store().setPorts('dev-pve1', [{ label: 'eth9', type: 'rj45', x: 0.5, y: 0.5 }])
+
+    expect(device('dev-pve1').rearPorts).toEqual(rearPorts)
+    expect(store().cables.some((c) => c.id === rearCable)).toBe(true)
+  })
+
+  it('keeps the rear and its cables when the front plate is swapped', () => {
+    const rearCable = store().addCable(rearRef('dev-pve1'), rearRef('dev-pve2'))
+    const rearPorts = device('dev-pve1').rearPorts
+
+    expect(store().applyFaceplate('dev-pve1', 'server-1u')).toBe(true)
+
+    expect(device('dev-pve1').rearPorts).toEqual(rearPorts)
+    expect(store().cables.some((c) => c.id === rearCable)).toBe(true)
+    // The front patches did lose their ports.
+    expect(
+      store().cables.filter((c) => c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+    ).toHaveLength(1)
+  })
+
+  it('adds, renames and removes a rear port by id', () => {
+    store().addPort('dev-fw', { label: 'console', type: 'rj45', x: 0.5, y: 0.5 }, 'rear')
+    const added = device('dev-fw').rearPorts![0]
+    expect(added.label).toBe('console')
+    expect(device('dev-fw').ports.some((p) => p.id === added.id)).toBe(false)
+
+    store().updatePort('dev-fw', added.id, { label: 'serial' })
+    expect(device('dev-fw').rearPorts![0].label).toBe('serial')
+
+    store().addCable({ deviceId: 'dev-fw', portId: added.id }, rearRef('dev-pve1'))
+    const cabled = store().cables.length
+    store().removePort('dev-fw', added.id)
+    expect(device('dev-fw').rearPorts).toHaveLength(0)
+    expect(store().cables).toHaveLength(cabled - 1)
+  })
+
+  it('mirrors a rear edit onto the inventory entry the mount stands for', () => {
+    store().updateDevice('dev-fw', { rearFaceplateId: 'rear-switch', rearColor: '#222222' })
+    store().setPorts('dev-fw', [{ label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }], 'rear')
+
+    const model = store().inventory.find((i) => i.id === 'inv-fw')!.rackModel!
+    expect(model.rearFaceplateId).toBe('rear-switch')
+    expect(model.rearColor).toBe('#222222')
+    expect(model.rearPorts!.map((p) => p.label)).toEqual(['mgmt1'])
+  })
+
+  it('mounts a device with the rear it already wears, whichever front plate is picked', () => {
+    const rearPorts = [{ id: 'jbod-r1', label: 'sas1', type: 'sfp' as const, x: 0.5, y: 0.5 }]
+    useRackStore.setState({
+      inventory: store().inventory.map((i) =>
+        i.id === 'inv-jbod'
+          ? {
+              ...i,
+              rackModel: {
+                faceplateId: 'server-4u-storage',
+                uHeight: 4,
+                colSpan: RACK_COLUMNS,
+                color: null,
+                ports: [],
+                rearFaceplateId: 'rear-server-2u',
+                rearColor: '#333333',
+                rearPorts,
+              },
+            }
+          : i,
+      ),
+    })
+
+    const id = store().mountFromInventory('inv-jbod', 'rack-main', { uStart: 4, faceplateId: 'server-1u' })!
+    expect(device(id).faceplateId).toBe('server-1u')
+    expect(device(id).rearFaceplateId).toBe('rear-server-2u')
+    expect(device(id).rearColor).toBe('#333333')
+    // Port ids are the device's: reused as they are, like the front ones.
+    expect(device(id).rearPorts).toEqual(rearPorts)
+  })
+
+  it('gives an accessory no rear', () => {
+    const id = store().mountAccessory('blank-1u', 'rack-main', { uStart: 5 })!
+    expect(device(id).rearFaceplateId ?? null).toBeNull()
+    expect(device(id).rearPorts ?? []).toEqual([])
+  })
+
+  it('leaves the network import on the front ports', () => {
+    const created = store().importCablesFromNetwork(demoNetworkLinks())
+    expect(created).toBeGreaterThan(0)
+    const rearIds = new Set(store().devices.flatMap((d) => (d.rearPorts ?? []).map((p) => p.id)))
+    expect(store().cables.some((c) => rearIds.has(c.from.portId) || rearIds.has(c.to.portId))).toBe(false)
+    expect(frontRef('dev-pve1').portId).toBeTruthy()
   })
 })

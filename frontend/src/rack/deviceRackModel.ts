@@ -1,5 +1,5 @@
 /**
- * The front panel a device wears in every rack.
+ * The panels a device wears in every rack: its front, and its rear.
  *
  * Mirrors `RackModel` on the wire (`device_inventory.rack_*`), with the size
  * resolved: an unmodelled row carries nulls, and a caller fills them from the
@@ -17,6 +17,10 @@ export interface DeviceRackModel {
   textColor?: string | null
   bayColor?: string | null
   ports: Port[]
+  /** The rear side. Null or absent plate: none picked, a plain rear is drawn. */
+  rearFaceplateId?: string | null
+  rearColor?: string | null
+  rearPorts?: Port[]
 }
 
 /** The model a device that has never been racked starts from. */

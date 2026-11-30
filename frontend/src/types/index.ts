@@ -191,6 +191,10 @@ export interface InventoryEntry {
   rack_text_color?: string | null
   rack_bay_color?: string | null
   rack_ports?: Port[]
+  /** The rear side of the same modelisation, drawn by the rack's rear view. */
+  rack_rear_faceplate_id?: string | null
+  rack_rear_color?: string | null
+  rack_rear_ports?: Port[]
 }
 
 export interface NodeData extends Record<string, unknown> {

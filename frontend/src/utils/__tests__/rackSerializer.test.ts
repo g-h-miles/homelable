@@ -120,6 +120,32 @@ describe('API → domain', () => {
     expect(fromRackDevice(bare)).toMatchObject({ text_color: null, bay_color: null })
   })
 
+  it('carries the rear side of a mount, empty when the backend sends none', () => {
+    const device = toRackDevice({
+      ...apiDevice,
+      rear_faceplate_id: 'rear-switch',
+      rear_color: '#222222',
+      rear_ports: [{ id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }, { label: 'no id' }],
+    })
+    expect(device.rearFaceplateId).toBe('rear-switch')
+    expect(device.rearColor).toBe('#222222')
+    expect(device.rearPorts).toEqual([{ id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }])
+    expect(fromRackDevice(device)).toMatchObject({
+      rear_faceplate_id: 'rear-switch',
+      rear_color: '#222222',
+      rear_ports: [{ id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }],
+    })
+
+    // A backend that predates the rear view sends none of the keys.
+    const bare = toRackDevice(apiDevice)
+    expect([bare.rearFaceplateId, bare.rearColor, bare.rearPorts]).toEqual([null, undefined, []])
+    expect(fromRackDevice(bare)).toMatchObject({
+      rear_faceplate_id: null,
+      rear_color: null,
+      rear_ports: [],
+    })
+  })
+
   it('reads the plate colours the inventory row owns', () => {
     const item = toInventoryDevice({
       id: 'inv9',
@@ -280,6 +306,36 @@ describe('API → domain', () => {
       colSpan: 12,
       color: '#ff6e00',
       ports: [{ id: 'p1', label: 'uplink', type: 'sfp', x: 0.9, y: 0.4 }],
+      // No rear modelled: an older backend sends none of the rear fields.
+      rearFaceplateId: null,
+      rearColor: null,
+      rearPorts: [],
+    })
+  })
+
+  it('reads back the rear the inventory row owns', () => {
+    const item = toInventoryDevice({
+      id: 'inv4',
+      label: 'sw-01',
+      suggested_type: 'switch',
+      ip: null,
+      status: 'approved',
+      discovery_source: 'manual',
+      node_id: null,
+      node_status: null,
+      racked: true,
+      rack_faceplate_id: 'switch-24',
+      rack_rear_faceplate_id: 'rear-switch',
+      rack_rear_color: '#222222',
+      rack_rear_ports: [
+        { id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 },
+        { label: 'ghost', type: 'rj45', x: 0.1, y: 0.1 },
+      ],
+    })
+    expect(item.rackModel).toMatchObject({
+      rearFaceplateId: 'rear-switch',
+      rearColor: '#222222',
+      rearPorts: [{ id: 'r1', label: 'mgmt1', type: 'rj45', x: 0.77, y: 0.5 }],
     })
   })
 

@@ -10,9 +10,7 @@ import { Move, Plus, X } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { nextPortSpot } from '../portLayout'
 import { generateUUID } from '@/utils/uuid'
-import type { Port, PortType } from '@/types'
-
-const PORT_TYPES: PortType[] = ['rj45', 'sfp', 'sfp+']
+import { PORT_TYPES, type Port, type PortType } from '@/types'
 
 interface Props {
   ports: Port[]
@@ -23,6 +21,11 @@ interface Props {
   /** Highlighted port, shared with the plate. */
   selectedPortId: string | null
   onSelect: (portId: string | null) => void
+  /**
+   * What a port is called in the control names: `port` by default, `rear port`
+   * for the rear list — a dialog showing both needs to tell them apart.
+   */
+  noun?: string
 }
 
 export function PortListEditor({
@@ -32,7 +35,9 @@ export function PortListEditor({
   onPositioningChange,
   selectedPortId,
   onSelect,
+  noun = 'port',
 }: Props) {
+  const Noun = noun.charAt(0).toUpperCase() + noun.slice(1)
   const patch = (portId: string, fields: Partial<Port>) =>
     onChange(ports.map((p) => (p.id === portId ? { ...p, ...fields } : p)))
 
@@ -52,13 +57,13 @@ export function PortListEditor({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between">
-        <Label className="text-xs text-muted-foreground">Ports ({ports.length})</Label>
+        <Label className="text-xs text-muted-foreground">{`${Noun}s (${ports.length})`}</Label>
         <div className="flex items-center gap-1">
           {/* Placing a port is a mode, not a field: the plate takes the pointer
               while it is on. */}
           <button
             type="button"
-            aria-label="Position ports"
+            aria-label={`Position ${noun}s`}
             aria-pressed={positioning}
             disabled={ports.length === 0}
             className={`cursor-pointer rounded border px-2 py-0.5 text-xs disabled:cursor-not-allowed disabled:opacity-40 ${
@@ -72,7 +77,7 @@ export function PortListEditor({
           </button>
           <button
             type="button"
-            aria-label="Add port"
+            aria-label={`Add ${noun}`}
             className="cursor-pointer rounded border border-border px-2 py-0.5 text-xs hover:border-primary"
             onClick={add}
           >
@@ -100,14 +105,14 @@ export function PortListEditor({
               // Borderless inside the chip: a box drawn inside a box is what
               // made the old rows twice as tall as they needed to be.
               className="h-6 min-w-0 flex-1 bg-transparent px-1.5 text-xs text-foreground outline-none"
-              aria-label={`Port ${port.label} label`}
+              aria-label={`${Noun} ${port.label} label`}
               placeholder="Name"
               value={port.label}
               onChange={(e) => patch(port.id, { label: e.target.value })}
             />
             <select
               className="h-6 shrink-0 cursor-pointer rounded bg-transparent text-[11px] text-muted-foreground outline-none hover:text-foreground"
-              aria-label={`Port ${port.label} type`}
+              aria-label={`${Noun} ${port.label} type`}
               value={port.type}
               onChange={(e) => patch(port.id, { type: e.target.value as PortType })}
             >
@@ -119,7 +124,7 @@ export function PortListEditor({
             </select>
             <button
               type="button"
-              aria-label={`Remove port ${port.label}`}
+              aria-label={`Remove ${noun} ${port.label}`}
               className="cursor-pointer px-0.5 text-muted-foreground hover:text-destructive"
               onClick={() => onChange(ports.filter((p) => p.id !== port.id))}
             >

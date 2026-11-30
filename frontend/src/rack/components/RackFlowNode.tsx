@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react'
 import { useReactFlow, type NodeProps } from '@xyflow/react'
 import { toast } from 'sonner'
 import { patchedPortIds } from '../cableVisibility'
+import { cablesOnFace, faceFaceplateId, facePorts } from '../faces'
 import { getFaceplate } from '../faceplates'
 import {
   HEADER_PX,
@@ -12,6 +13,7 @@ import {
   U_PX,
   columnWidth,
   deviceBox,
+  faceColStart,
   findSlot,
   innerWidth,
   interiorLeft,
@@ -39,6 +41,9 @@ interface DropPreview {
 /** A patch the store turned down used to vanish without a word. */
 function reportPatch(result: PatchResult) {
   if (result === 'refused') toast.error('That port is already patched — unplug a cable first')
+  if (result === 'cross-face') {
+    toast.error('A cable cannot run from a front port to a rear port')
+  }
 }
 
 export function RackFlowNode({ id }: NodeProps) {
@@ -50,6 +55,7 @@ export function RackFlowNode({ id }: NodeProps) {
   const selectedDeviceId = useRackStore((s) => s.selectedDeviceId)
   const selectedRackId = useRackStore((s) => s.selectedRackId)
   const hoveredDeviceId = useRackStore((s) => s.hoveredDeviceId)
+  const face = useRackStore((s) => s.face)
   const cableMode = useRackStore((s) => s.cableMode)
   const cableDraft = useRackStore((s) => s.cableDraft)
   const cableVisibility = useRackStore((s) => s.cableVisibility)
@@ -99,7 +105,9 @@ export function RackFlowNode({ id }: NodeProps) {
       const desired = {
         uStart: Math.max(1, yToU(rack, y) - Math.floor(uHeight / 2)),
         uHeight,
-        colStart: Math.min(xToCol(rack, x), RACK_COLUMNS - colSpan),
+        // The pointer is over the face on screen; placement is stored as seen
+        // from the front.
+        colStart: faceColStart(face, Math.min(xToCol(rack, x), RACK_COLUMNS - colSpan), colSpan),
         colSpan,
       }
       const slot = findSlot(
@@ -110,7 +118,7 @@ export function RackFlowNode({ id }: NodeProps) {
       )
       setPreview(slot ? { ...slot, valid: true } : { ...desired, valid: false })
     },
-    [rack, devices, localPoint],
+    [rack, devices, face, localPoint],
   )
 
   const onDrop = useCallback(
@@ -124,25 +132,35 @@ export function RackFlowNode({ id }: NodeProps) {
 
       const { x, y } = localPoint(e)
       const col = xToCol(rack, x)
+      // A drop in the rear view lands on mirrored columns. The front view hands
+      // the column over as it is, and the store snaps it.
+      const storedCol = (colSpan: number) =>
+        face === 'rear' ? faceColStart(face, Math.min(col, RACK_COLUMNS - colSpan), colSpan) : col
 
       if (payload.kind === 'inventory') {
-        mountFromInventory(payload.id, rack.id, { uStart: yToU(rack, y), colStart: col })
+        mountFromInventory(payload.id, rack.id, {
+          uStart: yToU(rack, y),
+          colStart: storedCol(getFaceplate(payload.faceplateId).colSpan),
+        })
       } else if (payload.kind === 'accessory') {
-        mountAccessory(payload.id, rack.id, { uStart: yToU(rack, y), colStart: col })
+        mountAccessory(payload.id, rack.id, {
+          uStart: yToU(rack, y),
+          colStart: storedCol(getFaceplate(payload.faceplateId).colSpan),
+        })
       } else {
         const device = devices.find((d) => d.id === payload.id)
         if (!device) return
         const desired = {
           uStart: Math.max(1, yToU(rack, y) - Math.floor(device.uHeight / 2)),
           uHeight: device.uHeight,
-          colStart: Math.min(col, RACK_COLUMNS - device.colSpan),
+          colStart: faceColStart(face, Math.min(col, RACK_COLUMNS - device.colSpan), device.colSpan),
           colSpan: device.colSpan,
         }
         const slot = findSlot(rack, devices, desired, device.id)
         if (slot) moveDevice(device.id, rack.id, slot)
       }
     },
-    [rack, devices, localPoint, mountFromInventory, mountAccessory, moveDevice],
+    [rack, devices, face, localPoint, mountFromInventory, mountAccessory, moveDevice],
   )
 
   if (!rack) return null
@@ -154,8 +172,10 @@ export function RackFlowNode({ id }: NodeProps) {
   // The socket takes the colour of the first cable on it: a patch panel port
   // carries two, and letting the later one win made the LED flip colour when an
   // unrelated patch was added at the other end of the panel.
+  // Each face shows only its own cables — and lights only its own sockets.
+  const faceCables = cablesOnFace(cables, devices, face)
   const patchedPorts = new Map<string, string>()
-  for (const cable of cables) {
+  for (const cable of faceCables) {
     if (!patchedPorts.has(cable.from.portId)) patchedPorts.set(cable.from.portId, cable.color)
     if (!patchedPorts.has(cable.to.portId)) patchedPorts.set(cable.to.portId, cable.color)
   }
@@ -166,7 +186,7 @@ export function RackFlowNode({ id }: NodeProps) {
   // A cable must never end on an invisible port, and in `hover` mode the far
   // end of a focused device's run lands on a plate that is *not* focused — so
   // reveal the sockets of every cable actually being drawn, on both plates.
-  const revealedPortIds = patchedPortIds(cables, {
+  const revealedPortIds = patchedPortIds(faceCables, {
     visibility: cableVisibility,
     cableMode,
     focusDeviceId: hoveredDeviceId ?? selectedDeviceId,
@@ -176,6 +196,7 @@ export function RackFlowNode({ id }: NodeProps) {
   return (
     <div
       className="rack-node"
+      data-face={face}
       style={{ width, height, position: 'relative' }}
       onDragOver={onDragOver}
       onDragLeave={() => setPreview(null)}
@@ -265,7 +286,7 @@ export function RackFlowNode({ id }: NodeProps) {
         <div
           style={{
             position: 'absolute',
-            left: interiorLeft(rack) + preview.colStart * col,
+            left: interiorLeft(rack) + faceColStart(face, preview.colStart, preview.colSpan) * col,
             top: INTERIOR_TOP_PX + (rack.uHeight - preview.uStart - preview.uHeight + 1) * U_PX,
             width: preview.colSpan * col,
             height: preview.uHeight * U_PX,
@@ -279,7 +300,8 @@ export function RackFlowNode({ id }: NodeProps) {
 
       {/* Mounted gear */}
       {mounted.map((device) => {
-        const box = deviceBox(rack, device)
+        const box = deviceBox(rack, device, face)
+        const rear = face === 'rear'
         const isDraftDevice = cableDraft?.deviceId === device.id
         const focused = hoveredDeviceId === device.id || selectedDeviceId === device.id
         return (
@@ -310,15 +332,16 @@ export function RackFlowNode({ id }: NodeProps) {
             title={`${device.label} · ${device.uHeight}U · U${device.uStart}`}
           >
             <Faceplate
-              faceplateId={device.faceplateId}
+              faceplateId={faceFaceplateId(device, face)}
               label={device.label}
               status={resolveDeviceStatus(device, inventory)}
-              ports={device.ports}
+              ports={facePorts(device, face)}
               width={box.width}
               height={box.height}
-              colorOverride={device.color}
-              textColor={device.textColor}
-              bayColor={device.bayColor}
+              // The label and port-bay overrides describe the front panel.
+              colorOverride={rear ? device.rearColor : device.color}
+              textColor={rear ? undefined : device.textColor}
+              bayColor={rear ? undefined : device.bayColor}
               selected={selectedDeviceId === device.id}
               revealed={revealAll || focused}
               portVisibility={device.portVisibility}
@@ -354,6 +377,8 @@ export function RackFlowNode({ id }: NodeProps) {
         {rack.name}
         {rack.location && <span style={{ color: palette.muted }}> · {rack.location}</span>}
         <span style={{ color: palette.muted }}> · {rack.uHeight}U</span>
+        {/* Printed on the rack itself, so an exported image says which side it shows. */}
+        {face === 'rear' && <span style={{ color: palette.accent }}> · rear</span>}
       </div>
     </div>
   )

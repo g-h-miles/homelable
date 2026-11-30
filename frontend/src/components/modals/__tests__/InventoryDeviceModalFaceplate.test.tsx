@@ -156,3 +156,40 @@ describe('InventoryDeviceModal — plate colours', () => {
   })
 })
 
+describe('InventoryDeviceModal — rear panel', () => {
+  const REAR_PORTS = [{ id: 'r1', label: 'mgmt1', type: 'rj45' as const, x: 0.77, y: 0.5 }]
+
+  it('sends the rear the row owns back with the plate', async () => {
+    render(
+      <InventoryDeviceModal
+        {...noop}
+        device={modelled({
+          rack_rear_faceplate_id: 'rear-switch',
+          rack_rear_color: '#222222',
+          rack_rear_ports: REAR_PORTS,
+        })}
+      />,
+    )
+    edit()
+    fireEvent.click(screen.getByRole('button', { name: 'Rear panel' }))
+    fireEvent.change(screen.getByLabelText('Rear port mgmt1 label'), { target: { value: 'ipmi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockUpdatePending).toHaveBeenCalled())
+    const body = mockUpdatePending.mock.calls[0][1]
+    expect(body.rack_rear_faceplate_id).toBe('rear-switch')
+    expect(body.rack_rear_color).toBe('#222222')
+    expect(body.rack_rear_ports).toEqual([{ ...REAR_PORTS[0], label: 'ipmi' }])
+  })
+
+  it('sends an empty rear for a device that has none', async () => {
+    render(<InventoryDeviceModal {...noop} device={modelled()} />)
+    edit()
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(mockUpdatePending).toHaveBeenCalled())
+    const body = mockUpdatePending.mock.calls[0][1]
+    expect(body.rack_rear_faceplate_id).toBeNull()
+    expect(body.rack_rear_ports).toEqual([])
+  })
+})

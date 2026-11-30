@@ -14,7 +14,8 @@ import { useRackStore } from '@/rack/store'
 import { useRackPalette } from '@/rack/rackTheme'
 import { loadNetworkLinks } from '@/rack/networkLinks'
 import { useDesignStore } from '@/stores/designStore'
-import type { CableVisibility } from '@/types'
+import { RACK_FACES } from '@/rack/faces'
+import type { CableVisibility, RackFace } from '@/types'
 
 const STANDALONE = import.meta.env.VITE_STANDALONE === 'true'
 
@@ -23,6 +24,8 @@ const ghost =
 /** Reads as one of the ghost buttons around it: no box until you hover it. */
 const triggerClass =
   'gap-1.5 border-transparent bg-transparent px-2 text-xs font-medium text-muted-foreground hover:bg-secondary hover:text-foreground dark:bg-transparent dark:hover:bg-secondary cursor-pointer'
+
+const FACE_LABEL: Record<RackFace, string> = { front: 'Front', rear: 'Rear' }
 
 const VISIBILITY_OPTIONS: { value: CableVisibility; label: string; icon: typeof Eye }[] = [
   { value: 'hover', label: 'Cables on hover', icon: MousePointer2 },
@@ -33,6 +36,8 @@ const VISIBILITY_OPTIONS: { value: CableVisibility; label: string; icon: typeof 
 export function RackToolbarActions() {
   const palette = useRackPalette()
   const addRack = useRackStore((s) => s.addRack)
+  const face = useRackStore((s) => s.face)
+  const setFace = useRackStore((s) => s.setFace)
   const cableMode = useRackStore((s) => s.cableMode)
   const toggleCableMode = useRackStore((s) => s.toggleCableMode)
   const cableVisibility = useRackStore((s) => s.cableVisibility)
@@ -67,6 +72,35 @@ export function RackToolbarActions() {
       <Button size="sm" variant="ghost" className={ghost} onClick={() => addRack({ style: palette.defaultRackStyle })}>
         <Plus size={14} /> Rack
       </Button>
+
+      {/* Which side of the racks is on screen. Two states, both always visible:
+          a toggle that only named the other side left you guessing the current one. */}
+      <div
+        role="group"
+        aria-label="Rack face"
+        className="flex items-center gap-0.5 rounded-md border border-border p-0.5"
+      >
+        {RACK_FACES.map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={face === value}
+            onClick={() => setFace(value)}
+            title={
+              value === 'rear'
+                ? 'Rear view: every device mirrored, with its rear plate, rear ports and rear cables'
+                : 'Front view'
+            }
+            className={`cursor-pointer rounded px-2 py-0.5 text-xs font-medium transition-colors ${
+              face === value
+                ? 'bg-primary/15 text-primary'
+                : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+            }`}
+          >
+            {FACE_LABEL[value]}
+          </button>
+        ))}
+      </div>
 
       <Button
         size="sm"

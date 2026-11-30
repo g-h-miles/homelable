@@ -25,7 +25,8 @@ import { LinkedDevicePanel } from './LinkedDevicePanel'
 import { SectionHeader } from './SectionHeader'
 import { DevicePickerModal } from './DevicePickerModal'
 import { PlateColorFields, type PlateColors } from './PlateColorFields'
-import { deviceTypeForFaceplate, getFaceplate } from '../faceplates'
+import { RearPanelEditor, type RearPanel } from './RearPanelEditor'
+import { deviceTypeForFaceplate, getFaceplate, getRearFaceplate } from '../faceplates'
 import { findSlot } from '../layout'
 import { canFollowNode, resolveDeviceStatus } from '../deviceStatus'
 import { generateUUID } from '@/utils/uuid'
@@ -124,6 +125,15 @@ function DeviceForm({ deviceId, onClose }: { deviceId: string | null; onClose: (
   const [ports, setLocalPorts] = useState<Port[]>(
     device?.ports ?? getFaceplate(faceplateId).ports.map((p) => ({ ...p, id: generateUUID() })),
   )
+  /** The rear side: its own plate, fill and ports, edited beside the front. */
+  const [rear, setRear] = useState<RearPanel>({
+    faceplateId: device?.rearFaceplateId ?? null,
+    color: device?.rearColor ?? null,
+    ports: device?.rearPorts ?? [],
+  })
+  const [rearPlateChanged, setRearPlateChanged] = useState(false)
+  // A plate double-clicked in the rear view is opened to edit its rear.
+  const rearView = useRackStore((s) => s.face) === 'rear'
   /** Drag mode on the plate below the form. Off by default: most edits are text. */
   const [positioning, setPositioning] = useState(false)
   /** Highlighted port, shared between the list and the plate. */
@@ -167,10 +177,31 @@ function DeviceForm({ deviceId, onClose }: { deviceId: string | null; onClose: (
     setPlateChanged(!reverted)
   }
 
+  /**
+   * A rear plate reseeds the rear ports, like the front. Coming back to the
+   * plate the device already wears keeps its ports, ids included, so the cables
+   * on them survive the round trip.
+   */
+  function pickRearFaceplate(id: string) {
+    const picked = getRearFaceplate(id)
+    const current = device ? getRearFaceplate(device.rearFaceplateId).id : null
+    const reverted = !!device && picked.id === current
+    setRear((r) => ({
+      ...r,
+      faceplateId: reverted ? device.rearFaceplateId ?? null : picked.id,
+      ports: reverted
+        ? device.rearPorts ?? []
+        : picked.ports.map((p) => ({ ...p, id: generateUUID() })),
+    }))
+    setRearPlateChanged(!reverted)
+  }
+
   /** Accessories and devices draw from disjoint halves of the catalog. */
   function pickSource(next: Source) {
     setSource(next)
     const wantAccessory = next === 'accessory'
+    // Rack furniture gets no rear editor, so it must not inherit a rear either.
+    if (wantAccessory) setRear({ faceplateId: null, color: null, ports: [] })
     if ((getFaceplate(faceplateId).kind === 'accessory') !== wantAccessory) {
       pickFaceplate(wantAccessory ? 'blank-1u' : 'server-1u')
     }
@@ -183,6 +214,12 @@ function DeviceForm({ deviceId, onClose }: { deviceId: string | null; onClose: (
     // is the user's call, made in the Status select.
     setStatus(item.status)
     pickFaceplate(item.suggestedFaceplateId)
+    // A device racked before keeps the rear it was given, port ids included.
+    setRear({
+      faceplateId: item.rackModel?.rearFaceplateId ?? null,
+      color: item.rackModel?.rearColor ?? null,
+      ports: item.rackModel?.rearPorts ?? [],
+    })
   }
 
   /**
@@ -264,6 +301,8 @@ function DeviceForm({ deviceId, onClose }: { deviceId: string | null; onClose: (
       const id = isEdit ? commitEdit() : await commitCreate()
       if (!id) return
       setPorts(id, ports)
+      updateDevice(id, { rearFaceplateId: rear.faceplateId, rearColor: rear.color ?? undefined })
+      setPorts(id, rear.ports, 'rear')
       onClose()
     } finally {
       setBusy(false)
@@ -716,6 +755,27 @@ function DeviceForm({ deviceId, onClose }: { deviceId: string | null; onClose: (
               )}
             </div>
           </div>
+
+          {/* The other side of the device. Rack furniture has no ports and no
+              rear worth describing, so it gets no rear editor. */}
+          {!isAccessory && (
+            <RearPanelEditor
+              value={rear}
+              label={label || plate.label}
+              status={previewStatus}
+              uHeight={uHeight}
+              colSpan={colSpan}
+              editable
+              defaultOpen={rearView}
+              notice={
+                rearPlateChanged && isEdit
+                  ? 'Changing the rear plate replaces its ports and drops their patches.'
+                  : undefined
+              }
+              onPickPlate={pickRearFaceplate}
+              onChange={(patch) => setRear((r) => ({ ...r, ...patch }))}
+            />
+          )}
 
           {/* Rule between the form and its actions, so Save never reads as part
               of the last section. */}

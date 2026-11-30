@@ -122,3 +122,30 @@ export function PlateColorFields({
     </div>
   )
 }
+
+/**
+ * The one colour a rear plate has: its panel. The label keeps itself readable
+ * on whatever fill is picked, as it does on a front plate left on "Auto".
+ */
+export function RearColorField({
+  faceplateId,
+  value,
+  onChange,
+}: {
+  faceplateId: string
+  value: string | null
+  onChange: (color: string | null) => void
+}) {
+  const palette = useRackPalette()
+  const panel = getFaceplate(faceplateId).elements.find((e) => e.kind === 'panel')
+  return (
+    <ColorRow
+      name="Panel"
+      inputLabel="Rear colour override"
+      resetLabel="Reset rear colour"
+      value={value}
+      fallback={panel?.kind === 'panel' ? panel.fill : palette.plate}
+      onChange={onChange}
+    />
+  )
+}

@@ -304,6 +304,7 @@ describe('RackDeviceModal — adding', () => {
       'Placement',
       'Appearance',
       'Ports',
+      'Rear panel',
     ])
   })
 
@@ -864,3 +865,141 @@ describe('RackDeviceModal — appearance', () => {
   })
 })
 
+describe('RackDeviceModal — rear panel', () => {
+  const device = (id: string) => store().devices.find((d) => d.id === id)!
+  const rearToggle = () => screen.getByRole('button', { name: 'Rear panel' })
+  const openRear = () => fireEvent.click(rearToggle())
+  function pickRearPlate(label: string) {
+    fireEvent.click(screen.getByLabelText('Rear plate'))
+    fireEvent.click(screen.getByRole('button', { name: label }))
+  }
+
+  it('stays folded in the front view, naming the rear plate and its ports', () => {
+    store().openDeviceEditor('dev-pve1')
+    render(<RackDeviceModal />)
+
+    expect(rearToggle()).toHaveAttribute('aria-expanded', 'false')
+    expect(rearToggle()).toHaveTextContent('Server rear 2U — 2 PSU, 4 RJ45 + 2 SFP+ · 6 ports')
+    expect(screen.queryByLabelText('Rear plate')).toBeNull()
+    // One plate on screen: the front one.
+    expect(screen.getAllByTestId('faceplate-stage')).toHaveLength(1)
+  })
+
+  it('opens unfolded when the canvas is showing the rear', () => {
+    store().setFace('rear')
+    store().openDeviceEditor('dev-pve1')
+    render(<RackDeviceModal />)
+
+    expect(rearToggle()).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('Rear plate')).toHaveAttribute('data-faceplate', 'rear-server-2u')
+    expect(screen.getAllByTestId('faceplate-stage')).toHaveLength(2)
+    expect(screen.getByLabelText('Rear port eth1 label')).toBeInTheDocument()
+  })
+
+  it('shows a plain rear for a device that has none yet', () => {
+    store().openDeviceEditor('dev-fw')
+    render(<RackDeviceModal />)
+    expect(rearToggle()).toHaveTextContent('Plain rear · 0 ports')
+  })
+
+  it('offers rear plates only, and reseeds the rear ports from the pick', () => {
+    store().openDeviceEditor('dev-fw')
+    render(<RackDeviceModal />)
+    openRear()
+    fireEvent.click(screen.getByLabelText('Rear plate'))
+    expect(screen.queryByRole('button', { name: 'Server 1U' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Server rear 1U — PSU, 2 RJ45' }))
+
+    expect(screen.getByLabelText('Rear port eth1 label')).toBeInTheDocument()
+    expect(screen.getByLabelText('Rear port eth2 label')).toBeInTheDocument()
+    const frontPorts = device('dev-fw').ports
+    submit()
+
+    expect(device('dev-fw').rearFaceplateId).toBe('rear-server-1u')
+    expect(device('dev-fw').rearPorts!.map((p) => p.label)).toEqual(['eth1', 'eth2'])
+    // The front is another plate: untouched.
+    expect(device('dev-fw').ports).toEqual(frontPorts)
+    // …and the inventory row, which owns the model, follows.
+    const model = store().inventory.find((i) => i.id === 'inv-fw')!.rackModel!
+    expect(model.rearFaceplateId).toBe('rear-server-1u')
+    expect(model.rearPorts).toHaveLength(2)
+  })
+
+  it('keeps port ids unique across both faces', () => {
+    store().openDeviceEditor('dev-fw')
+    render(<RackDeviceModal />)
+    openRear()
+    pickRearPlate('Server rear 1U — PSU, 2 RJ45')
+    submit()
+
+    const { ports, rearPorts } = device('dev-fw')
+    const ids = [...ports, ...rearPorts!].map((p) => p.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('drops the rear patches of a swapped rear plate, and only those', () => {
+    const rear = (id: string) => ({ deviceId: id, portId: device(id).rearPorts![0].id })
+    const rearCable = store().addCable(rear('dev-pve1'), rear('dev-pve2'))!
+    const frontCables = store().cables.filter(
+      (c) => c.id !== rearCable && (c.from.deviceId === 'dev-pve1' || c.to.deviceId === 'dev-pve1'),
+    )
+    expect(frontCables.length).toBeGreaterThan(0)
+
+    store().openDeviceEditor('dev-pve1')
+    render(<RackDeviceModal />)
+    openRear()
+    pickRearPlate('Server rear 1U — PSU, 2 RJ45')
+    expect(screen.getByText(/Changing the rear plate replaces its ports/)).toBeInTheDocument()
+    submit()
+
+    expect(store().cables.some((c) => c.id === rearCable)).toBe(false)
+    for (const cable of frontCables) {
+      expect(store().cables.some((c) => c.id === cable.id)).toBe(true)
+    }
+  })
+
+  it('keeps the rear ports and their patches when the pick comes back to the worn plate', () => {
+    const rear = (id: string) => ({ deviceId: id, portId: device(id).rearPorts![0].id })
+    const rearCable = store().addCable(rear('dev-pve1'), rear('dev-pve2'))!
+    const before = device('dev-pve1').rearPorts
+
+    store().openDeviceEditor('dev-pve1')
+    render(<RackDeviceModal />)
+    openRear()
+    pickRearPlate('Server rear 1U — PSU, 2 RJ45')
+    pickRearPlate('Server rear 2U — 2 PSU, 4 RJ45 + 2 SFP+')
+    expect(screen.queryByText(/Changing the rear plate replaces its ports/)).toBeNull()
+    submit()
+
+    expect(device('dev-pve1').rearPorts).toEqual(before)
+    expect(store().cables.some((c) => c.id === rearCable)).toBe(true)
+  })
+
+  it('adds a rear port by hand and saves the rear colour', () => {
+    store().openDeviceEditor('dev-fw')
+    render(<RackDeviceModal />)
+    openRear()
+    fireEvent.click(screen.getByRole('button', { name: 'Add rear port' }))
+    fireEvent.change(screen.getByLabelText('Rear colour override'), { target: { value: '#445566' } })
+    submit()
+
+    expect(device('dev-fw').rearPorts).toHaveLength(1)
+    expect(device('dev-fw').rearColor).toBe('#445566')
+  })
+
+  it('leaves an untouched rear exactly as it was on save', () => {
+    const before = device('dev-pve1')
+    store().openDeviceEditor('dev-pve1')
+    render(<RackDeviceModal />)
+    submit()
+
+    expect(device('dev-pve1').rearFaceplateId).toBe(before.rearFaceplateId)
+    expect(device('dev-pve1').rearPorts).toEqual(before.rearPorts)
+  })
+
+  it('gives rack furniture no rear editor', () => {
+    store().openDeviceEditor('dev-shelf')
+    render(<RackDeviceModal />)
+    expect(screen.queryByRole('button', { name: 'Rear panel' })).toBeNull()
+  })
+})

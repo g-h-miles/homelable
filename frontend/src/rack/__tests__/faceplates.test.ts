@@ -1,10 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import {
+  DEFAULT_REAR_FACEPLATE_ID,
   FACEPLATES,
+  REAR_FACEPLATES,
   bank,
   deviceTypeForFaceplate,
+  faceOf,
   faceplateGroups,
   getFaceplate,
+  getRearFaceplate,
   suggestFaceplate,
 } from '../faceplates'
 import { UNRACKABLE_TYPES } from '@/utils/rackable'
@@ -225,3 +229,70 @@ describe('hasPortBay', () => {
   })
 })
 
+describe('rear plate catalog', () => {
+  it('keeps the two faces in catalogs of their own', () => {
+    // Everything that walks the front catalog — the picker, the accessory tray,
+    // the device-type map — must keep seeing front plates only.
+    expect(FACEPLATES.every((f) => faceOf(f) === 'front')).toBe(true)
+    expect(REAR_FACEPLATES.length).toBeGreaterThan(0)
+    expect(REAR_FACEPLATES.every((f) => faceOf(f) === 'rear')).toBe(true)
+  })
+
+  it('shares no id with the front catalog', () => {
+    const ids = [...FACEPLATES, ...REAR_FACEPLATES].map((f) => f.id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  it('resolves a rear plate by id like any other', () => {
+    expect(getFaceplate('rear-switch').label).toBe('Switch rear — power inlet')
+  })
+
+  it('falls back to the plain rear, never to a front plate', () => {
+    const plain = getFaceplate(DEFAULT_REAR_FACEPLATE_ID)
+    expect(plain.ports).toHaveLength(0)
+    expect(getRearFaceplate(null)).toBe(plain)
+    expect(getRearFaceplate(undefined)).toBe(plain)
+    expect(getRearFaceplate('does-not-exist')).toBe(plain)
+    expect(getRearFaceplate('switch-24')).toBe(plain)
+    expect(getRearFaceplate('rear-server-1u').id).toBe('rear-server-1u')
+  })
+
+  it('obeys the plate rules the front catalog obeys', () => {
+    for (const plate of REAR_FACEPLATES) {
+      expect(plate.colSpan).toBeGreaterThan(0)
+      expect(plate.colSpan).toBeLessThanOrEqual(RACK_COLUMNS)
+      expect(plate.uHeight).toBeGreaterThan(0)
+      expect(plate.labelBox.x).toBeGreaterThan(0)
+      expect(plate.labelBox.x + plate.labelBox.w).toBeLessThanOrEqual(1)
+      const labelEnd = plate.labelBox.x + plate.labelBox.w
+      for (const port of plate.ports) {
+        expect(ALLOWED_PORT_TYPES).toContain(port.type)
+        expect(port.x).toBeGreaterThanOrEqual(0)
+        expect(port.x).toBeLessThanOrEqual(1)
+        expect(
+          port.x >= labelEnd || port.x <= plate.labelBox.x,
+          `${plate.id}: port ${port.label} sits on the label`,
+        ).toBe(true)
+      }
+    }
+  })
+
+  it('wears no status LED — that is a front-panel thing', () => {
+    expect(REAR_FACEPLATES.every((f) => !f.statusLed)).toBe(true)
+  })
+
+  it('puts each rear patch port behind the front port of the same number', () => {
+    const front = getFaceplate('patch-24').ports
+    const rear = getFaceplate('rear-patch-24').ports
+    expect(rear.map((p) => p.label)).toEqual(front.map((p) => p.label))
+    for (const [i, port] of rear.entries()) {
+      // Seen from behind, left and right swap.
+      expect(port.x).toBeCloseTo(1 - front[i].x, 10)
+    }
+  })
+
+  it('groups each face for its own picker', () => {
+    expect(faceplateGroups('rear').flatMap((g) => g.items)).toHaveLength(REAR_FACEPLATES.length)
+    expect(faceplateGroups().flatMap((g) => g.items)).toHaveLength(FACEPLATES.length)
+  })
+})

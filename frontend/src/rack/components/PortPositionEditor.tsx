@@ -70,6 +70,8 @@ interface Props {
   selectedPortId: string | null
   onSelect: (portId: string | null) => void
   onChange: (ports: Port[]) => void
+  /** What a port is called on its grab handle; `rear port` for a rear plate. */
+  noun?: string
 }
 
 export function PortPositionEditor({
@@ -87,6 +89,7 @@ export function PortPositionEditor({
   selectedPortId,
   onSelect,
   onChange,
+  noun = 'port',
 }: Props) {
   const palette = useRackPalette()
   const plateRef = useRef<HTMLDivElement>(null)
@@ -265,7 +268,7 @@ export function PortPositionEditor({
                 <button
                   key={port.id}
                   type="button"
-                  aria-label={`Move port ${port.label}`}
+                  aria-label={`Move ${noun} ${port.label}`}
                   data-port-handle={port.id}
                   className="absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border text-[8px] active:cursor-grabbing"
                   style={{

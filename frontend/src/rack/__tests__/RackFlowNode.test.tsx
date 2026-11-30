@@ -3,12 +3,13 @@
  * its LED from the Device Inventory's live `node_status`.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { act, cleanup, createEvent, render, screen, fireEvent } from '@testing-library/react'
 import { RackFlowNode } from '../components/RackFlowNode'
 import { useRackStore } from '../store'
 import { rackPalette } from '../rackTheme'
 import { useThemeStore } from '@/stores/themeStore'
 import { getFaceplate } from '../faceplates'
+import { U_PX, columnWidth, interiorLeft, uToY } from '../layout'
 import type { NodeProps } from '@xyflow/react'
 import { toast } from 'sonner'
 
@@ -256,5 +257,115 @@ describe('RackFlowNode port visibility', () => {
     expect(drawnPorts(far.label)).toBe(far.ports.length)
     // A switch set to `hover` keeps only what a drawn cable ends on.
     expect(drawnPorts(sw.label)).toBeLessThan(sw.ports.length)
+  })
+})
+
+describe('RackFlowNode rear view', () => {
+  const plateOf = (label: string) => screen.getByTitle(new RegExp(`^${label} ·`))
+  const portTitles = (label: string) =>
+    Array.from(plateOf(label).querySelectorAll('title')).map((t) => t.textContent)
+  const device = (id: string) => store().devices.find((d) => d.id === id)!
+
+  it('says which face it shows, on the rack itself', () => {
+    const { container, rerender } = renderRack()
+    expect(container.querySelector('.rack-node')).toHaveAttribute('data-face', 'front')
+    expect(screen.queryByText('· rear')).toBeNull()
+
+    act(() => store().setFace('rear'))
+    rerender(<RackFlowNode {...({ id: store().racks[0].id } as NodeProps)} />)
+    expect(container.querySelector('.rack-node')).toHaveAttribute('data-face', 'rear')
+    expect(screen.getByText('· rear')).toBeInTheDocument()
+  })
+
+  it('mirrors every mount left to right, at the same U', () => {
+    const rack = store().racks[0]
+    const col = columnWidth(rack)
+    // Two half-width mini PCs share a U: a on the left, b on the right.
+    renderRack()
+    const frontA = Number.parseFloat(plateOf('nuc-k3s-a').style.left)
+    const frontB = Number.parseFloat(plateOf('nuc-k3s-b').style.left)
+    const top = plateOf('nuc-k3s-a').style.top
+    expect(frontA).toBeCloseTo(interiorLeft(rack))
+    expect(frontB).toBeCloseTo(interiorLeft(rack) + 6 * col)
+
+    cleanup()
+    store().setFace('rear')
+    renderRack()
+    // Seen from behind they swap sides.
+    expect(Number.parseFloat(plateOf('nuc-k3s-a').style.left)).toBeCloseTo(frontB)
+    expect(Number.parseFloat(plateOf('nuc-k3s-b').style.left)).toBeCloseTo(frontA)
+    expect(plateOf('nuc-k3s-a').style.top).toBe(top)
+  })
+
+  it('keeps the U numbers on the same side', () => {
+    const { container } = renderRack()
+    const numberLefts = (root: HTMLElement) =>
+      Array.from(root.querySelectorAll<HTMLElement>('div'))
+        .filter((el) => /^\d+$/.test(el.textContent ?? '') && el.children.length === 0)
+        .map((el) => el.style.left)
+    const front = numberLefts(container)
+    expect(front.length).toBe(store().racks[0].uHeight)
+
+    cleanup()
+    store().setFace('rear')
+    const rear = renderRack()
+    expect(numberLefts(rear.container)).toEqual(front)
+  })
+
+  it('draws each mount\'s rear plate with its rear ports', () => {
+    store().setFace('rear')
+    renderRack()
+    // The 2U server rear: 4 RJ45 and 2 SFP+, none of the front plate's sockets.
+    expect(portTitles('pve-01')).toEqual(device('dev-pve1').rearPorts!.map((p) => `${p.label} · ${p.type}`))
+    expect(portTitles('sw-core-24')).toEqual(['mgmt1 · rj45'])
+  })
+
+  it('draws a plain rear carrying the label for a mount with no rear plate', () => {
+    store().setFace('rear')
+    renderRack()
+    const plate = plateOf('opnsense')
+    expect(plate.querySelector('text')?.textContent).toBe('opnsense')
+    expect(portTitles('opnsense')).toEqual([])
+    // No status LED on the back of a chassis.
+    expect(plate.querySelector('circle')).toBeNull()
+  })
+
+  it('patches two rear ports, and lights only the rear sockets', () => {
+    store().setFace('rear')
+    store().toggleCableMode()
+    renderRack()
+    const before = store().cables.length
+    const a = device('dev-pve1').rearPorts![0]
+    const b = device('dev-pve2').rearPorts![0]
+    const group = (label: string, title: string) =>
+      Array.from(plateOf(label).querySelectorAll('title')).find((t) => t.textContent === title)!
+        .parentElement!
+
+    fireEvent.pointerDown(group('pve-01', `${a.label} · ${a.type}`))
+    fireEvent.pointerUp(group('pve-02', `${b.label} · ${b.type}`))
+
+    expect(store().cables).toHaveLength(before + 1)
+    const created = store().cables.at(-1)!
+    expect([created.from.portId, created.to.portId]).toEqual([a.id, b.id])
+  })
+
+  it('stores a rear-view drop on the mirrored columns', () => {
+    const rack = store().racks[0]
+    store().setFace('rear')
+    const { container } = renderRack()
+    const node = container.querySelector('.rack-node')!
+    // A third-width node, dropped on the left edge of an empty U as seen from
+    // behind — which is the right edge of the rack as stored.
+    const payload = JSON.stringify({ kind: 'device', id: 'dev-pi1' })
+    const drop = createEvent.drop(node, { dataTransfer: { getData: () => payload } })
+    // jsdom has no DragEvent, so the synthetic one carries no pointer position.
+    Object.defineProperties(drop, {
+      clientX: { value: interiorLeft(rack) + 2 },
+      clientY: { value: uToY(rack, 5, 1) + U_PX / 2 },
+    })
+    fireEvent(node, drop)
+
+    expect(device('dev-pi1').uStart).toBe(5)
+    expect(device('dev-pi1').colStart).toBe(8)
   })
 })

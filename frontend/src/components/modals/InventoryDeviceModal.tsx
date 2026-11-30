@@ -287,6 +287,9 @@ function toRackModel(d: InventoryEntry): DeviceRackModel | null {
     textColor: d.rack_text_color ?? null,
     bayColor: d.rack_bay_color ?? null,
     ports: d.rack_ports ?? [],
+    rearFaceplateId: d.rack_rear_faceplate_id ?? null,
+    rearColor: d.rack_rear_color ?? null,
+    rearPorts: d.rack_rear_ports ?? [],
   }
 }
 
@@ -519,6 +522,9 @@ export function InventoryDeviceModal({ device, onClose, onApprove, onHide, onIgn
               rack_text_color: rackModel.textColor ?? null,
               rack_bay_color: rackModel.bayColor ?? null,
               rack_ports: rackModel.ports,
+              rack_rear_faceplate_id: rackModel.rearFaceplateId ?? null,
+              rack_rear_color: rackModel.rearColor ?? null,
+              rack_rear_ports: rackModel.rearPorts ?? [],
             }
           : {}),
       })

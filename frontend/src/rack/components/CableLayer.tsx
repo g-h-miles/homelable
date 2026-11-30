@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ViewportPortal, useReactFlow } from '@xyflow/react'
 import { visibleCables } from '../cableVisibility'
+import { cablesOnFace, facePorts } from '../faces'
 import { portPosition } from '../layout'
 import { useRackPalette, type RackPalette } from '../rackTheme'
 import { useRackStore } from '../store'
@@ -149,6 +150,7 @@ export function CableLayer() {
   const racks = useRackStore((s) => s.racks)
   const devices = useRackStore((s) => s.devices)
   const cables = useRackStore((s) => s.cables)
+  const face = useRackStore((s) => s.face)
   const visibility = useRackStore((s) => s.cableVisibility)
   const hoveredDeviceId = useRackStore((s) => s.hoveredDeviceId)
   const selectedDeviceId = useRackStore((s) => s.selectedDeviceId)
@@ -175,14 +177,15 @@ export function CableLayer() {
   const resolve = (deviceId: string, portId: string) => {
     const device = deviceById.get(deviceId)
     const rack = device && rackById.get(device.rackId)
-    const port: Port | undefined = device?.ports.find((p) => p.id === portId)
+    // Only the face on screen: a port on the other one has no socket to end on.
+    const port: Port | undefined = device && facePorts(device, face).find((p) => p.id === portId)
     if (!device || !rack || !port) return null
-    return portPosition(rack, device, port)
+    return portPosition(rack, device, port, face)
   }
 
   const visible: Resolved[] = []
   // The same rule decides which sockets the plates draw — see `cableVisibility`.
-  for (const cable of visibleCables(cables, {
+  for (const cable of visibleCables(cablesOnFace(cables, devices, face), {
     visibility,
     cableMode,
     focusDeviceId: focus,

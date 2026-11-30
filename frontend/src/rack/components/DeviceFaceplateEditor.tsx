@@ -1,9 +1,9 @@
 /**
  * A device's rack modelisation, edited away from any rack.
  *
- * The Device Inventory row owns the front panel — plate, size, colour and ports
- * — so it has to be editable from the inventory itself, not only from a mount on
- * a rack canvas. Same plate catalog, same port list, same placement mode as
+ * The Device Inventory row owns the panels — front and rear: plate, size, colour
+ * and ports — so they have to be editable from the inventory itself, not only
+ * from a mount on a rack canvas. Same plate catalog, same port list, same placement mode as
  * `RackDeviceModal`; what is missing here is everything that belongs to a mount
  * (which rack, which U, which column), because a device has none of that until
  * it is racked.
@@ -14,9 +14,11 @@ import { FaceplatePicker } from './FaceplatePicker'
 import { PortListEditor } from './PortListEditor'
 import { PortPositionEditor } from './PortPositionEditor'
 import { PlateColorFields } from './PlateColorFields'
-import { getFaceplate } from '../faceplates'
+import { RearPanelEditor } from './RearPanelEditor'
+import { getFaceplate, getRearFaceplate } from '../faceplates'
 import { MAX_RACK_U } from '../rackDefaults'
 import type { DeviceRackModel } from '../deviceRackModel'
+import { generateUUID } from '@/utils/uuid'
 import { RACK_COLUMNS, type DeviceStatus } from '@/types'
 
 const inputClass =
@@ -45,6 +47,22 @@ export function DeviceFaceplateEditor({ value, label, status, editable, onChange
     const picked = getFaceplate(id)
     onChange({ ...value, faceplateId: picked.id, uHeight: picked.uHeight, colSpan: picked.colSpan })
     setPickerOpen(false)
+  }
+
+  /**
+   * A rear plate seeds its ports only onto a rear that has none. Ports already
+   * there are the device's — a cable in some rack may name them — so they stay,
+   * the way the front ones do above.
+   */
+  const pickRearFaceplate = (id: string) => {
+    const picked = getRearFaceplate(id)
+    const current = value.rearPorts ?? []
+    onChange({
+      ...value,
+      rearFaceplateId: picked.id,
+      rearPorts:
+        current.length > 0 ? current : picked.ports.map((p) => ({ ...p, id: generateUUID() })),
+    })
   }
 
   return (
@@ -156,6 +174,27 @@ export function DeviceFaceplateEditor({ value, label, status, editable, onChange
         </>
       )}
 
+      <RearPanelEditor
+        value={{
+          faceplateId: value.rearFaceplateId ?? null,
+          color: value.rearColor ?? null,
+          ports: value.rearPorts ?? [],
+        }}
+        label={label}
+        status={status}
+        uHeight={value.uHeight}
+        colSpan={value.colSpan}
+        editable={editable}
+        onPickPlate={pickRearFaceplate}
+        onChange={(patch) =>
+          onChange({
+            ...value,
+            ...('faceplateId' in patch && { rearFaceplateId: patch.faceplateId }),
+            ...('color' in patch && { rearColor: patch.color }),
+            ...('ports' in patch && { rearPorts: patch.ports }),
+          })
+        }
+      />
     </div>
   )
 }

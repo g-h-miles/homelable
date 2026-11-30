@@ -6,7 +6,7 @@
  * `inv-*` ids stand in for Device Inventory entries, `node-*` for the matching
  * canvas nodes — the same two links a real mount carries.
  */
-import { getFaceplate } from './faceplates'
+import { getFaceplate, getRearFaceplate } from './faceplates'
 import { CABLE_COLORS, DEFAULT_RACK_STYLE } from './rackDefaults'
 import type {
   Cable,
@@ -131,12 +131,14 @@ interface DemoMount {
   colStart?: number
   colSpan?: number
   status?: RackDevice['status']
+  /** Rear plate, for the gear whose back is worth looking at. */
+  rearFaceplateId?: string
 }
 
 /** Layout of the pre-filled rack, top (18U) down to the bottom. */
 const DEMO_MOUNTS: DemoMount[] = [
-  { id: 'dev-patch', deviceId: 'inv-patch', label: 'patch-house', faceplateId: 'patch-24', uStart: 18 },
-  { id: 'dev-sw24', deviceId: 'inv-sw24', label: 'sw-core-24', faceplateId: 'switch-24', uStart: 17 },
+  { id: 'dev-patch', deviceId: 'inv-patch', label: 'patch-house', faceplateId: 'patch-24', uStart: 18, rearFaceplateId: 'rear-patch-24' },
+  { id: 'dev-sw24', deviceId: 'inv-sw24', label: 'sw-core-24', faceplateId: 'switch-24', uStart: 17, rearFaceplateId: 'rear-switch' },
   { id: 'dev-mgmt', deviceId: null, label: 'Cable manager', faceplateId: 'cable-manager-1u', uStart: 16 },
   { id: 'dev-fw', deviceId: 'inv-fw', label: 'opnsense', faceplateId: 'router-1u', uStart: 15 },
   // Two half-width mini PCs sharing 14U.
@@ -146,8 +148,8 @@ const DEMO_MOUNTS: DemoMount[] = [
   { id: 'dev-pi1', deviceId: 'inv-pi1', label: 'pi-dns', faceplateId: 'mini-third', uStart: 13, colStart: 0, colSpan: 4 },
   { id: 'dev-pi2', deviceId: 'inv-pi2', label: 'pi-backup', faceplateId: 'mini-third', uStart: 13, colStart: 4, colSpan: 4, status: 'offline' },
   { id: 'dev-blank', deviceId: null, label: 'Blank', faceplateId: 'blank-1u', uStart: 13, colStart: 8, colSpan: 4 },
-  { id: 'dev-pve1', deviceId: 'inv-pve1', label: 'pve-01', faceplateId: 'server-2u-bays', uStart: 11 },
-  { id: 'dev-pve2', deviceId: 'inv-pve2', label: 'pve-02', faceplateId: 'server-1u-bays', uStart: 10 },
+  { id: 'dev-pve1', deviceId: 'inv-pve1', label: 'pve-01', faceplateId: 'server-2u-bays', uStart: 11, rearFaceplateId: 'rear-server-2u' },
+  { id: 'dev-pve2', deviceId: 'inv-pve2', label: 'pve-02', faceplateId: 'server-1u-bays', uStart: 10, rearFaceplateId: 'rear-server-1u' },
   { id: 'dev-nas', deviceId: 'inv-nas', label: 'nas-truenas', faceplateId: 'nas-2u', uStart: 8 },
   { id: 'dev-shelf', deviceId: null, label: 'Shelf', faceplateId: 'shelf-1u', uStart: 7 },
   { id: 'dev-pdu', deviceId: 'inv-pdu', label: 'pdu-main', faceplateId: 'pdu-1u', uStart: 3 },
@@ -173,6 +175,15 @@ export function demoDevices(): RackDevice[] {
       faceplateId: mount.faceplateId,
       status: mount.status ?? inv?.status ?? 'unknown',
       ports: withIds(plate.ports, mount.id),
+      // Rear ports number on their own (`-r0`, `-r1`…), so adding a rear to a
+      // mount never shifts the front port ids the fixtures name.
+      ...(mount.rearFaceplateId && {
+        rearFaceplateId: mount.rearFaceplateId,
+        rearPorts: getRearFaceplate(mount.rearFaceplateId).ports.map((p, i) => ({
+          ...p,
+          id: `${mount.id}-r${i}`,
+        })),
+      }),
     }
   })
 }

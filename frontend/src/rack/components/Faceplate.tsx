@@ -1,5 +1,5 @@
 /**
- * Draws a device front panel from its template.
+ * Draws a device panel — front or rear — from its template.
  *
  * Layout is pixel-based on purpose: the status LED, the name band and the port
  * artwork all keep a fixed size whatever the U height, so plates of different
@@ -280,9 +280,13 @@ export const Faceplate = memo(function Faceplate({
         strokeWidth={selected ? 1.5 : 1}
       />
 
-      {/* Mounting ears */}
-      <rect x={1.5} y={height * 0.3} width={2.5} height={height * 0.4} rx={1} fill="#0d1117" opacity={0.55} />
-      <rect x={width - 4} y={height * 0.3} width={2.5} height={height * 0.4} rx={1} fill="#0d1117" opacity={0.55} />
+      {/* Mounting ears — a front-panel thing; the rear of a chassis has none. */}
+      {template.face !== 'rear' && (
+        <>
+          <rect x={1.5} y={height * 0.3} width={2.5} height={height * 0.4} rx={1} fill="#0d1117" opacity={0.55} />
+          <rect x={width - 4} y={height * 0.3} width={2.5} height={height * 0.4} rx={1} fill="#0d1117" opacity={0.55} />
+        </>
+      )}
 
       {template.elements.map((el, i) => drawElement(el, i, width, height, bayColor))}
 

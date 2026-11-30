@@ -6,7 +6,7 @@
  */
 import { DEFAULT_RACK_STYLE, PORT_CABLE_TYPE, CABLE_COLORS } from '@/rack/rackDefaults'
 import { suggestFaceplate } from '@/rack/faceplates'
-import { RACK_COLUMNS } from '@/types'
+import { PORT_TYPES, RACK_COLUMNS } from '@/types'
 import type {
   Cable,
   CableProperty,
@@ -62,6 +62,10 @@ export interface ApiRackDevice {
   /** 'auto' | 'always' | 'hover'. Rows written before the column read NULL. */
   port_visibility?: string | null
   ports: unknown[]
+  /** The rear side. Absent from a backend that predates the rear view. */
+  rear_faceplate_id?: string | null
+  rear_color?: string | null
+  rear_ports?: unknown[] | null
 }
 
 export interface ApiRackCable {
@@ -124,6 +128,9 @@ export interface ApiInventoryItem {
   rack_text_color?: string | null
   rack_bay_color?: string | null
   rack_ports?: unknown[] | null
+  rack_rear_faceplate_id?: string | null
+  rack_rear_color?: string | null
+  rack_rear_ports?: unknown[] | null
 }
 
 export interface RackSavePayload {
@@ -138,7 +145,6 @@ export interface RackSavePayload {
 
 const WIDTH_STANDARDS: RackWidthStandard[] = ['19', '10']
 const NUMBERINGS: RackNumbering[] = ['bottom-up', 'top-down']
-const PORT_TYPES: PortType[] = ['rj45', 'sfp', 'sfp+']
 const DEVICE_STATUSES: DeviceStatus[] = ['online', 'offline', 'unknown']
 
 function asWidthStandard(v: string): RackWidthStandard {
@@ -187,7 +193,7 @@ function asPorts(raw: unknown[]): Port[] {
     if (!entry || typeof entry !== 'object') continue
     const p = entry as Record<string, unknown>
     if (typeof p.id !== 'string') continue
-    const type = typeof p.type === 'string' && (PORT_TYPES as string[]).includes(p.type)
+    const type = typeof p.type === 'string' && (PORT_TYPES as readonly string[]).includes(p.type)
       ? (p.type as PortType)
       : 'rj45'
     ports.push({
@@ -255,6 +261,9 @@ export function toRackDevice(api: ApiRackDevice): RackDevice {
     status: asMountStatus(api.status),
     portVisibility: asPortVisibility(api.port_visibility),
     ports: asPorts(api.ports ?? []),
+    rearFaceplateId: api.rear_faceplate_id ?? null,
+    rearColor: api.rear_color ?? undefined,
+    rearPorts: asPorts(Array.isArray(api.rear_ports) ? api.rear_ports : []),
   }
 }
 
@@ -313,7 +322,8 @@ function asLinkedNode(api: ApiInventoryItem): LinkedNodeInfo | null {
 }
 
 /**
- * The device's saved front panel, or null when it has never been modelled.
+ * The device's saved panels, front and rear, or null when it has never been
+ * modelled.
  *
  * `rack_faceplate_id` is the flag the backend sets on the first save of a mount;
  * without it there is nothing to reuse and the tray falls back to the plate
@@ -329,6 +339,9 @@ function asRackModel(api: ApiInventoryItem): RackModel | null {
     textColor: api.rack_text_color ?? undefined,
     bayColor: api.rack_bay_color ?? undefined,
     ports: asPorts(Array.isArray(api.rack_ports) ? api.rack_ports : []),
+    rearFaceplateId: api.rack_rear_faceplate_id ?? null,
+    rearColor: api.rack_rear_color ?? null,
+    rearPorts: asPorts(Array.isArray(api.rack_rear_ports) ? api.rack_rear_ports : []),
   }
 }
 
@@ -392,6 +405,9 @@ export function fromRackDevice(device: RackDevice): Omit<ApiRackDevice, 'design_
     status: device.status,
     port_visibility: device.portVisibility ?? 'auto',
     ports: device.ports,
+    rear_faceplate_id: device.rearFaceplateId ?? null,
+    rear_color: device.rearColor ?? null,
+    rear_ports: device.rearPorts ?? [],
   }
 }
 
