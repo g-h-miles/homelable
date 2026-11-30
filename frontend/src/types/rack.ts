@@ -101,6 +101,12 @@ export type FaceplateElement =
    * power is out of v1.
    */
   | { kind: 'outlets'; x: number; y: number; w: number; h: number; count: number }
+  /**
+   * MilesHome: a drawn front panel (an SVG file served next to the app), stretched
+   * over the given box (the whole plate by default). Used for gear the stock
+   * catalog has no plate for, such as AV receivers and audio interfaces.
+   */
+  | { kind: 'image'; href: string; x?: number; y?: number; w?: number; h?: number }
 
 export type FaceplateKind = 'device' | 'accessory'
 

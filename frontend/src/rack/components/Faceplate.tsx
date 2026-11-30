@@ -57,6 +57,22 @@ function drawElement(el: FaceplateElement, i: number, w: number, h: number, bayF
   switch (el.kind) {
     case 'panel':
       return null // drawn by the caller as the plate background
+    case 'image': {
+      // MilesHome: drawn front panel. Path is relative to the app's base URL.
+      const base = import.meta.env.BASE_URL ?? '/'
+      const href = el.href.startsWith('/') ? base.replace(/\/$/, '') + el.href : el.href
+      return (
+        <image
+          key={i}
+          href={href}
+          x={(el.x ?? 0) * w}
+          y={(el.y ?? 0) * h}
+          width={(el.w ?? 1) * w}
+          height={(el.h ?? 1) * h}
+          preserveAspectRatio="none"
+        />
+      )
+    }
     case 'vents': {
       const cellW = (el.w * w) / el.cols
       const cellH = (el.h * h) / el.rows

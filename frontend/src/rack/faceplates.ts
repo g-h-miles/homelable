@@ -9,6 +9,7 @@
  * Templates only seed the ports — the user edits the port list afterwards.
  */
 import { RACK_COLUMNS, type FaceplateTemplate, type Port, type PortType } from '@/types'
+import { CUSTOM_FACEPLATES } from './custom-faceplates'
 
 interface BankOptions {
   type: PortType
@@ -460,6 +461,10 @@ export const FACEPLATES: FaceplateTemplate[] = [
   },
 ]
 
+// MilesHome: plates drawn for this house (custom-faceplates.ts, generated from
+// /srv/homelab/homelable/custom/faceplates.json at image build time).
+FACEPLATES.push(...(CUSTOM_FACEPLATES as unknown as FaceplateTemplate[]))
+
 const BY_ID = new Map(FACEPLATES.map((f) => [f.id, f]))
 
 export function getFaceplate(id: string): FaceplateTemplate {
@@ -537,6 +542,9 @@ const DEVICE_TYPE_BY_FACEPLATE: Record<string, string> = {
   'nas-desktop-5': 'nas',
   'ups-2u': 'ups',
   'pdu-1u': 'pdu',
+}
+for (const plate of CUSTOM_FACEPLATES as unknown as { id: string; deviceType?: string }[]) {
+  if (plate.deviceType) DEVICE_TYPE_BY_FACEPLATE[plate.id] = plate.deviceType
 }
 
 /** Null for accessories, which are rack furniture and never inventory rows. */

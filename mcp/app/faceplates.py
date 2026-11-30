@@ -281,6 +281,31 @@ FACEPLATES: list[dict[str, Any]] = [
     },
 ]
 
+# MilesHome: plates drawn for this house, from custom-faceplates.json next to
+# this file (copied in at image build time from /srv/homelab/homelable/custom).
+def _load_custom() -> list[dict[str, Any]]:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).with_name("custom-faceplates.json")
+    if not path.exists():
+        return []
+    plates = []
+    for p in json.loads(path.read_text())["plates"]:
+        plates.append({
+            "id": p["id"],
+            "label": p["label"],
+            "kind": p["kind"],
+            "group": p["group"],
+            "u_height": p["uHeight"],
+            "col_span": p["colSpan"],
+            "ports": p.get("ports", []),
+        })
+    return plates
+
+
+FACEPLATES.extend(_load_custom())
+
 _BY_ID = {f["id"]: f for f in FACEPLATES}
 
 FACEPLATE_IDS = [f["id"] for f in FACEPLATES]
