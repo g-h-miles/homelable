@@ -1,8 +1,9 @@
 # Stage 1: build
 # Use the native build platform so npm ci never runs under QEMU emulation.
 # The build output (static HTML/JS/CSS) is platform-independent.
-# node:20-slim (Debian/glibc) avoids lightningcss musl binary resolution issues on Alpine.
-FROM --platform=$BUILDPLATFORM node:20-slim AS builder
+# node:24-slim (Debian/glibc) avoids lightningcss musl binary resolution issues on Alpine.
+# Pinned by digest: node:24-slim = Node 24.24.0 (2026-12-09 security release).
+FROM --platform=$BUILDPLATFORM node:24-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS builder
 
 ARG VITE_STANDALONE=false
 ENV VITE_STANDALONE=$VITE_STANDALONE

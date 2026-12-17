@@ -59,7 +59,7 @@ For large changes, discuss first before writing code — it avoids wasted effort
 
 ### Prerequisites
 
-- **Node.js 20+** and **npm**
+- **Node.js 24** (LTS) and **npm**
 - **Python 3.11–3.13** (3.14 not yet supported by all dependencies)
 - **nmap** installed on your system (required for scanner)
 - **Docker + Docker Compose** (optional, for full-stack testing)
