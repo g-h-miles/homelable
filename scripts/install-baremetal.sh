@@ -53,7 +53,7 @@ BUILD_MEMORY_MB="${BUILD_MEMORY_MB:-1536}"
 BASE_PATH="$(printf '%s' "${BASE_PATH:-/}" | sed -e 's#^/*#/#' -e 's#/*$#/#' -e 's#//*#/#g')"
 [[ -n "$BASE_PATH" ]] || BASE_PATH="/"
 BASE_PATH_NO_SLASH="${BASE_PATH%/}"
-NODE_MAJOR=20
+NODE_MAJOR=24
 
 log()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
@@ -97,7 +97,7 @@ if [[ "$BUILD_MEMORY_MB" -gt 0 ]]; then
   fi
 fi
 
-# Node 20+ — Debian 12 ships 18, too old for Vite 7 / React 19.
+# Node 24 LTS (20 is end-of-life) — Debian 12 ships 18, too old for Vite 7 / React 19.
 # `|| true`: with no node installed the substitution exits 127, and under
 # `set -euo pipefail` that aborts the script before we get to install it.
 node_major="$(node --version 2>/dev/null | sed 's/^v\([0-9]*\).*/\1/' || true)"
