@@ -25,6 +25,9 @@ RUN npm run build
 # Stage 2: serve
 FROM nginx:alpine
 
+# The nginx image lags Alpine's security fixes (busybox, zlib, apk-tools), so apply them here.
+RUN apk upgrade --no-cache
+
 COPY --from=builder /app/dist /tmp/dist
 
 # Nginx config: standalone (no backend proxy) or full, served at the root or under the
